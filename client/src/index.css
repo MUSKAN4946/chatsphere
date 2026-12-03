@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-primary: var(--primary);
+  --color-accent: var(--accent);
+}
+
+:root {
+  --primary: #4f46e5;
+  --accent: #9333ea;
+}
+
+[data-theme="ocean"] {
+  --primary: #0ea5e9;
+  --accent: #14b8a6;
+}
+
+[data-theme="sunset"] {
+  --primary: #f97316;
+  --accent: #ec4899;
+}
+
+[data-theme="forest"] {
+  --primary: #16a34a;
+  --accent: #65a30d;
+}
