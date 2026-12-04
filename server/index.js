@@ -1,16 +1,25 @@
 const express = require("express");
+const http = require("http");
 const mongoose = require("mongoose");
 const cors = require("cors");
 require("dotenv").config();
+const { setupSocket } = require("./socket");
 
 const app = express();
+const server = http.createServer(app);
+
 app.use(cors());
-app.use(express.json());
-app.use("/api/auth", require("./routes/auth"));
+app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (req, res) => {
   res.send("ChatSphere API is running 🚀");
 });
+
+app.use("/api/auth", require("./routes/auth"));
+app.use("/api/users", require("./routes/users"));
+app.use("/api/messages", require("./routes/messages"));
+
+setupSocket(server);
 
 mongoose
   .connect(process.env.MONGO_URI)
@@ -18,4 +27,4 @@ mongoose
   .catch((err) => console.log("MongoDB error:", err.message));
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
