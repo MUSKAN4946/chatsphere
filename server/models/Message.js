@@ -14,10 +14,28 @@ const messageSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    text: { type: String, required: true, trim: true, maxlength: 2000 },
+    text: { type: String, default: "", trim: true, maxlength: 2000 },
+    delivered: { type: Boolean, default: false },
     read: { type: Boolean, default: false },
+    seen: { type: Boolean, default: false },
+    deliveredAt: { type: Date, default: null },
+    seenAt: { type: Date, default: null },
+    replyTo: { type: mongoose.Schema.Types.Mixed, default: null },
+    edited: { type: Boolean, default: false },
+    deletedForEveryone: { type: Boolean, default: false },
+    deletedFor: [{ type: mongoose.Schema.Types.ObjectId }],
+    starredBy: [{ type: mongoose.Schema.Types.ObjectId }],
   },
   { timestamps: true }
 );
+
+messageSchema.methods.toClient = function (me) {
+  const o = this.toObject();
+  const starred = (o.starredBy || []).some((id) => String(id) === String(me));
+  delete o.starredBy;
+  delete o.deletedFor;
+  delete o.__v;
+  return JSON.parse(JSON.stringify({ ...o, starred }));
+};
 
 module.exports = mongoose.model("Message", messageSchema);

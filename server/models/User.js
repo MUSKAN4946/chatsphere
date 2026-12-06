@@ -33,6 +33,12 @@ const userSchema = new mongoose.Schema(
       maxlength: 120,
     },
     blocked: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    lastSeen: { type: Date, default: null },
+    privacy: {
+      showOnline: { type: Boolean, default: true },
+      showLastSeen: { type: Boolean, default: true },
+      readReceipts: { type: Boolean, default: true },
+    },
   },
   { timestamps: true }
 );
