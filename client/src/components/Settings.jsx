@@ -268,22 +268,23 @@ export default function Settings({ onClose }) {
             </button>
           </div>
           <div className="flex items-center gap-4">
-            <button
-              onClick={() => fileRef.current?.click()}
-              disabled={busy}
-              className="relative shrink-0"
-              title="Change profile photo"
-            >
+                        <div className="relative shrink-0">
               <Avatar
                 name={user?.username}
                 src={user?.avatar}
                 glass
                 size="w-20 h-20 text-3xl"
+                zoom
               />
-              <span className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-white text-primary flex items-center justify-center text-base shadow-lg">
+              <button
+                onClick={() => fileRef.current?.click()}
+                disabled={busy}
+                className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-white text-primary flex items-center justify-center text-base shadow-lg"
+                title="Change profile photo"
+              >
                 📷
-              </span>
-            </button>
+              </button>
+            </div>
             <input
               ref={fileRef}
               type="file"

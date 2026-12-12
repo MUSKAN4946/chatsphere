@@ -52,15 +52,20 @@ export default function ContactInfo({
               ✕
             </button>
           </div>
+
           <div className="flex flex-col items-center text-center">
             <Avatar
               name={person.username}
               src={person.avatar}
               glass
               size="w-28 h-28 text-5xl"
+              zoom
             />
             <p className="mt-3 text-2xl font-bold">{person.username}</p>
             <p className="text-sm text-white/80">{status.text}</p>
+            {person.avatar && (
+              <p className="text-xs text-white/70 mt-1">Tap the photo to view</p>
+            )}
           </div>
         </div>
 

@@ -20,6 +20,7 @@ app.use("/api/users", require("./routes/users"));
 app.use("/api/messages", require("./routes/messages"));
 app.use("/api/presence", require("./routes/presence"));
 app.use("/api/chats", require("./routes/chats"));
+app.use("/api/status", require("./routes/status"));
 
 const io = setupSocket(server);
 app.set("io", io);

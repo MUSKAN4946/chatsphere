@@ -20,6 +20,8 @@ import LockScreen, {
 } from "../components/AppLock";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
+import MainEmpty from "../components/MainEmpty";
+import NewContact from "../components/NewContact";
 
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const IDLE_LOCK_MS = 2 * 60 * 1000;
@@ -250,6 +252,7 @@ export default function Chat() {
   const [locked, setLocked] = useState(() => hasPin());
   const [showAppLock, setShowAppLock] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
   const [showStarred, setShowStarred] = useState(false);
   const [showAllStarred, setShowAllStarred] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
@@ -1316,6 +1319,43 @@ export default function Chat() {
                 </button>
               )}
 
+
+              {!search && (
+                <>
+                  <button
+                    onClick={() => setContactOpen(true)}
+                    className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-soft transition"
+                  >
+                    <span className="w-12 h-12 shrink-0 rounded-full bg-primary text-white flex items-center justify-center text-xl">
+                      👤
+                    </span>
+                    <span className="flex-1 font-medium text-main">
+                      New contact
+                    </span>
+                  </button>
+                  <button
+                    onClick={() =>
+                      showToast("Communities arrive after group chat 🏘️")
+                    }
+                    className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-soft transition"
+                  >
+                    <span className="w-12 h-12 shrink-0 rounded-full bg-primary text-white flex items-center justify-center text-xl">
+                      🏘️
+                    </span>
+                    <span className="flex-1 font-medium text-main">
+                      New community
+                    </span>
+                    <span className="text-[10px] rounded-full bg-soft px-2 py-0.5 text-muted">
+                      Soon
+                    </span>
+                  </button>
+                </>
+              )}
+
+
+
+
+
               {selfMatches && (
                 <PersonRow
                   person={selfPerson}
@@ -1910,13 +1950,7 @@ export default function Chat() {
             className="flex-1 flex items-center justify-center p-6"
           >
             <div className="text-center rounded-3xl bg-surface/80 backdrop-blur px-10 py-8 border border-line">
-              <div className="mx-auto w-20 h-20 rounded-3xl bg-gradient-to-br from-primary to-accent flex items-center justify-center shadow-lg mb-5 text-white">
-                <Icon name="chat" className="w-10 h-10" />
-              </div>
-              <h2 className="text-2xl font-bold text-main">ChatSphere</h2>
-              <p className="text-muted mt-1">
-                Select a chat or start a new one
-              </p>
+                            <MainEmpty tab={tab} />
             </div>
           </div>
         )}
@@ -2045,6 +2079,20 @@ export default function Chat() {
           }}
         />
       )}
+
+
+      {contactOpen && (
+        <NewContact
+          onClose={() => setContactOpen(false)}
+          onToast={showToast}
+          onOpen={(u) => {
+            setContactOpen(false);
+            openChat(u);
+          }}
+        />
+      )}
+
+
 
       {showSettings && (
         <Settings

@@ -47,3 +47,13 @@
 [data-theme="sky"]      { --primary: #0284c7; --accent: #38bdf8; }
 [data-theme="cherry"]   { --primary: #dc2626; --accent: #111827; }
 [data-theme="mono"]     { --primary: #1f2937; --accent: #6b7280; }
+
+
+/* Windows par country flags (🇮🇳) dikhane ke liye */
+body,
+button,
+input,
+textarea {
+  font-family: "Twemoji Country Flags", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+}
