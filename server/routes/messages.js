@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const Message = require("../models/Message");
 const User = require("../models/User");
 const auth = require("../middleware/auth");
+const { attLabel } = require("../utils/attachment");
 
 const router = express.Router();
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
@@ -55,7 +56,7 @@ router.get("/conversations", auth, async (req, res) => {
         last: {
           text: r.last.deletedForEveryone
             ? "🚫 This message was deleted"
-            : r.last.text,
+            : r.last.text || attLabel(r.last.attachment),
           sender: r.last.sender,
           createdAt: r.last.createdAt,
         },
@@ -86,7 +87,7 @@ router.get("/starred", auth, async (req, res) => {
           const fromMe = String(m.sender._id) === String(req.userId);
           return {
             _id: m._id,
-            text: m.text,
+            text: m.text || attLabel(m.attachment),
             createdAt: m.createdAt,
             fromMe,
             partner: fromMe ? m.receiver : m.sender,

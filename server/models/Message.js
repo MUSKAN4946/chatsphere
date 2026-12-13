@@ -15,6 +15,7 @@ const messageSchema = new mongoose.Schema(
       index: true,
     },
     text: { type: String, default: "", trim: true, maxlength: 2000 },
+    attachment: { type: mongoose.Schema.Types.Mixed, default: null },
     delivered: { type: Boolean, default: false },
     read: { type: Boolean, default: false },
     seen: { type: Boolean, default: false },

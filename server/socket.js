@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const User = require("./models/User");
 const Message = require("./models/Message");
+const { sanitizeAttachment, attLabel } = require("./utils/attachment");
 
 const online = new Map();
 
@@ -30,74 +31,80 @@ function setupSocket(httpServer) {
 
     socket.join(uid);
 
-    // ---- send message ----
-    socket.on("message:send", async ({ to, text, replyTo: replyId }, ack) => {
-      try {
-        const body = String(text || "").trim();
-        if (!body || body.length > 2000 || !to) {
-          return ack?.({ error: "Invalid message" });
-        }
+    // ---- send message (text ya attachment) ----
+    socket.on(
+      "message:send",
+      async ({ to, text, replyTo: replyId, attachment }, ack) => {
+        try {
+          const body = String(text || "").trim();
+          const att = sanitizeAttachment(attachment);
 
-        const isSelf = String(to) === uid;
-
-        if (!isSelf) {
-          const [me, other] = await Promise.all([
-            User.findById(uid).select("blocked"),
-            User.findById(to).select("blocked"),
-          ]);
-          if (!other) return ack?.({ error: "User not found" });
-
-          const isBlocked =
-            me.blocked.some((id) => String(id) === String(to)) ||
-            other.blocked.some((id) => String(id) === uid);
-          if (isBlocked) {
-            return ack?.({ error: "You cannot message this user" });
+          if ((!body && !att) || body.length > 2000 || !to) {
+            return ack?.({ error: "Invalid message" });
           }
-        }
 
-        // reply snapshot
-        let replyTo = null;
-        if (replyId && mongoose.isValidObjectId(replyId)) {
-          const orig = await Message.findById(replyId);
-          const okPair =
-            orig &&
-            ((String(orig.sender) === uid &&
-              String(orig.receiver) === String(to)) ||
-              (String(orig.sender) === String(to) &&
-                String(orig.receiver) === uid));
-          if (okPair) {
-            replyTo = {
-              id: String(orig._id),
-              text: orig.deletedForEveryone
-                ? "This message was deleted"
-                : String(orig.text).slice(0, 120),
-              sender: String(orig.sender),
-            };
+          const isSelf = String(to) === uid;
+
+          if (!isSelf) {
+            const [me, other] = await Promise.all([
+              User.findById(uid).select("blocked"),
+              User.findById(to).select("blocked"),
+            ]);
+            if (!other) return ack?.({ error: "User not found" });
+
+            const isBlocked =
+              me.blocked.some((id) => String(id) === String(to)) ||
+              other.blocked.some((id) => String(id) === uid);
+            if (isBlocked) {
+              return ack?.({ error: "You cannot message this user" });
+            }
           }
+
+          // reply snapshot
+          let replyTo = null;
+          if (replyId && mongoose.isValidObjectId(replyId)) {
+            const orig = await Message.findById(replyId);
+            const okPair =
+              orig &&
+              ((String(orig.sender) === uid &&
+                String(orig.receiver) === String(to)) ||
+                (String(orig.sender) === String(to) &&
+                  String(orig.receiver) === uid));
+            if (okPair) {
+              replyTo = {
+                id: String(orig._id),
+                text: orig.deletedForEveryone
+                  ? "This message was deleted"
+                  : String(orig.text || attLabel(orig.attachment)).slice(0, 120),
+                sender: String(orig.sender),
+              };
+            }
+          }
+
+          const now = new Date();
+          const toOnline = online.has(String(to));
+
+          const msg = await Message.create({
+            sender: uid,
+            receiver: to,
+            text: body,
+            attachment: att,
+            replyTo,
+            delivered: isSelf ? true : toOnline,
+            deliveredAt: isSelf || toOnline ? now : null,
+            read: isSelf,
+            seen: isSelf,
+            seenAt: isSelf ? now : null,
+          });
+          const payload = msg.toClient(uid);
+
+          if (!isSelf) io.to(String(to)).emit("message:new", payload);
+          ack?.({ message: payload });
+        } catch {
+          ack?.({ error: "Server error" });
         }
-
-        const now = new Date();
-        const toOnline = online.has(String(to));
-
-        const msg = await Message.create({
-          sender: uid,
-          receiver: to,
-          text: body,
-          replyTo,
-          delivered: isSelf ? true : toOnline,
-          deliveredAt: isSelf || toOnline ? now : null,
-          read: isSelf,
-          seen: isSelf,
-          seenAt: isSelf ? now : null,
-        });
-        const payload = msg.toClient(uid);
-
-        if (!isSelf) io.to(String(to)).emit("message:new", payload);
-        ack?.({ message: payload });
-      } catch {
-        ack?.({ error: "Server error" });
       }
-    });
+    );
 
     // ---- typing ----
     socket.on("typing", ({ to, typing }) => {

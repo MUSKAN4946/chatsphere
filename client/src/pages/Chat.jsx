@@ -20,6 +20,8 @@ import LockScreen, {
 } from "../components/AppLock";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
+import Composer from "../components/Composer";
+import MessageBody, { attLabel } from "../components/MessageBody";
 import MainEmpty from "../components/MainEmpty";
 import NewContact from "../components/NewContact";
 
@@ -70,7 +72,7 @@ const fmtSeen = (d) => {
 };
 
 const lastOf = (m) => ({
-  text: m.text,
+  text: m.text || attLabel(m.attachment),
   sender: m.sender,
   createdAt: m.createdAt,
 });
@@ -1712,7 +1714,8 @@ export default function Chat() {
                       new Date(m.createdAt).toDateString();
                   const deleted = m.deletedForEveryone;
                   const up = messages.length > 4 && i >= messages.length - 2;
-                  const canEdit =
+                    const canEdit =
+                    !m.attachment &&
                     mine &&
                     !deleted &&
                     Date.now() - new Date(m.createdAt).getTime() <
@@ -1863,9 +1866,7 @@ export default function Chat() {
                               🚫 This message was deleted
                             </p>
                           ) : (
-                            <p className="whitespace-pre-wrap break-words pr-6">
-                              {m.text}
-                            </p>
+                                <MessageBody m={m} mine={mine} />
                           )}
 
                           <p
@@ -1908,7 +1909,8 @@ export default function Chat() {
                         }`}
                   </p>
                   <p className="text-xs text-muted truncate">
-                    {(editing || replyTo).text}
+                      {(editing || replyTo).text ||
+                      attLabel((editing || replyTo).attachment)}
                   </p>
                 </div>
                 <button
@@ -1921,28 +1923,35 @@ export default function Chat() {
               </div>
             )}
 
-            {/* input */}
-            <div className="flex items-end gap-3 p-3 bg-surface border-t border-line">
-              <textarea
-                ref={inputRef}
-                rows={1}
-                value={text}
-                onChange={onType}
-                onKeyDown={onKeyDown}
-                placeholder="Type a message"
-                className="flex-1 max-h-32 resize-none rounded-2xl bg-soft px-5 py-3 text-sm text-main placeholder-muted outline-none focus:ring-2 focus:ring-primary/40"
-              />
-              <button
-                onClick={send}
-                disabled={!text.trim()}
-                style={bubbleColor ? { backgroundColor: bubbleColor } : undefined}
-                className={`rounded-full text-white px-6 py-3 text-sm font-semibold hover:opacity-90 transition disabled:opacity-50 ${
-                  bubbleColor ? "" : "bg-primary"
-                }`}
-              >
-                {editing ? "Save" : "Send"}
-              </button>
-            </div>
+          {/* input */}
+            <Composer
+              text={text}
+              setText={setText}
+              onType={onType}
+              onKeyDown={onKeyDown}
+              onSend={send}
+              editing={!!editing}
+              inputRef={inputRef}
+              bubbleColor={bubbleColor}
+              socket={socket}
+              to={selected._id}
+              replyId={replyTo?._id}
+              onToast={showToast}
+              onSent={(msg) => {
+                if (selectedRef.current?._id === msg.receiver) {
+                  setMessages((prev) => [...prev, msg]);
+                }
+                setConvs((prev) => ({
+                  ...prev,
+                  [msg.receiver]: {
+                    userId: msg.receiver,
+                    last: lastOf(msg),
+                    unread: 0,
+                  },
+                }));
+                setReplyTo(null);
+              }}
+            />
           </>
         ) : (
           <div
