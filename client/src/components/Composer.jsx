@@ -52,6 +52,7 @@ const resizeImage = (file, max = 1600, quality = 0.82) =>
 function AttachPreview({ item, busy, progress, onCancel, onSend }) {
   const [caption, setCaption] = useState("");
   const [emoji, setEmoji] = useState(false);
+  const [once, setOnce] = useState(false);
 
   const title =
     item.kind === "file"
@@ -103,6 +104,12 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
         )}
       </div>
 
+      {once && item.kind !== "file" && (
+        <p className="text-center text-xs text-white/70 pb-2">
+          ① The receiver can open this only once.
+        </p>
+      )}
+
       <div className="shrink-0 p-3">
         <div className="relative z-[77] mx-auto max-w-2xl flex items-center gap-2">
           <div className="relative flex-1 min-w-0 flex items-center rounded-full bg-white/15 pl-1 pr-3 focus-within:bg-white/25 transition">
@@ -117,7 +124,7 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
               value={caption}
               onChange={(e) => setCaption(e.target.value.slice(0, 500))}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !busy) onSend(caption);
+                if (e.key === "Enter" && !busy) onSend(caption, once);
               }}
               placeholder="Add a caption..."
               className="flex-1 min-w-0 bg-transparent px-2 py-3 text-sm placeholder-white/60 outline-none"
@@ -130,8 +137,23 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
             )}
           </div>
 
+          {item.kind !== "file" && (
+            <button
+              onClick={() => setOnce(!once)}
+              disabled={busy}
+              title="View once"
+              className={`shrink-0 w-11 h-11 rounded-full border-2 border-dashed text-base font-bold transition ${
+                once
+                  ? "bg-white text-primary border-white"
+                  : "border-white/70 text-white hover:bg-white/15"
+              }`}
+            >
+              1
+            </button>
+          )}
+
           <button
-            onClick={() => onSend(caption)}
+            onClick={() => onSend(caption, once)}
             disabled={busy}
             title="Send"
             className="shrink-0 w-14 h-14 rounded-full bg-white text-primary shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition disabled:opacity-70"
@@ -175,6 +197,7 @@ export default function Composer({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [rec, setRec] = useState(null); // { secs }
+  const [recOnce, setRecOnce] = useState(false);
 
   const mediaRef = useRef(null);
   const docRef = useRef(null);
@@ -184,6 +207,7 @@ export default function Composer({
   const timerRef = useRef(null);
   const startedAt = useRef(0);
   const cancelRef = useRef(false);
+  const onceRef = useRef(false);
 
   const sendStyle = bubbleColor ? { backgroundColor: bubbleColor } : undefined;
   const sendCls = `shrink-0 rounded-full text-white font-semibold hover:opacity-90 transition disabled:opacity-50 ${
@@ -243,7 +267,7 @@ export default function Composer({
     setProgress(0);
   };
 
-  const sendPending = async (caption) => {
+  const sendPending = async (caption, once) => {
     if (!pending || busy) return;
     if (!cloudinaryReady()) {
       return onToast("Media sharing needs Cloudinary setup");
@@ -269,6 +293,7 @@ export default function Composer({
           name: pending.name,
           size: file.size,
           mime: file.type,
+          once: !!once && pending.kind !== "file",
         },
         caption
       );
@@ -284,6 +309,9 @@ export default function Composer({
   const finishRec = async () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     setRec(null);
+    const once = onceRef.current;
+    onceRef.current = false;
+    setRecOnce(false);
     if (cancelRef.current) return;
 
     const secs = (Date.now() - startedAt.current) / 1000;
@@ -307,6 +335,8 @@ export default function Composer({
         size: file.size,
         mime: mime.split(";")[0],
         duration: Math.round(secs),
+        voice: true,
+        once,
       });
     } catch (err) {
       onToast(err.message || "Could not send voice message");
@@ -326,7 +356,10 @@ export default function Composer({
   const startRec = async () => {
     if (!socket) return onToast("Not connected");
     if (!cloudinaryReady()) return onToast("Voice needs Cloudinary setup");
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
       return onToast("Voice recording is not supported in this browser");
     }
 
@@ -345,6 +378,8 @@ export default function Composer({
 
       chunksRef.current = [];
       cancelRef.current = false;
+      onceRef.current = false;
+      setRecOnce(false);
       r.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
       r.onstop = finishRec;
       recRef.current = r;
@@ -360,6 +395,11 @@ export default function Composer({
     } catch {
       onToast("Microphone permission is needed");
     }
+  };
+
+  const toggleRecOnce = () => {
+    onceRef.current = !onceRef.current;
+    setRecOnce(onceRef.current);
   };
 
   // page chhodne par recording band
@@ -408,6 +448,18 @@ export default function Composer({
             ))}
           </div>
         </div>
+
+        <button
+          onClick={toggleRecOnce}
+          title="View once"
+          className={`shrink-0 w-11 h-11 rounded-full border-2 border-dashed text-base font-bold transition ${
+            recOnce
+              ? "bg-primary text-white border-primary"
+              : "border-muted text-muted hover:bg-soft"
+          }`}
+        >
+          1
+        </button>
 
         <button
           onClick={() => stopRec(false)}

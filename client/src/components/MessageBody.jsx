@@ -1,11 +1,15 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import api from "../api";
+import { useSocket } from "../context/SocketContext";
 import PhotoViewer from "./PhotoViewer";
 
 export const attLabel = (a) => {
   if (!a) return "";
-  if (a.kind === "image") return "📷 Photo";
-  if (a.kind === "video") return "🎥 Video";
-  if (a.kind === "audio") return "🎤 Voice message";
+  const once = a.once ? "① " : "";
+  if (a.kind === "image") return `${once}📷 Photo`;
+  if (a.kind === "video") return `${once}🎥 Video`;
+  if (a.kind === "audio") return `${once}🎤 ${a.voice === false ? "Audio" : "Voice message"}`;
   return `📄 ${a.name || "Document"}`;
 };
 
@@ -54,7 +58,9 @@ function VoicePlayer({ att, mine }) {
       <button
         onClick={toggle}
         className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition ${
-          mine ? "bg-white/20 hover:bg-white/30" : "bg-primary/15 text-primary hover:bg-primary/25"
+          mine
+            ? "bg-white/20 hover:bg-white/30"
+            : "bg-primary/15 text-primary hover:bg-primary/25"
         }`}
         title={playing ? "Pause" : "Play"}
       >
@@ -131,13 +137,157 @@ function FileCard({ att, mine }) {
   );
 }
 
+/* ---------- view once: full screen viewer ---------- */
+function OnceViewer({ data, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const mp3 = data.url.replace(/\.[a-z0-9]+$/i, ".mp3");
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[96] bg-black flex flex-col text-white select-none"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className="shrink-0 flex items-center gap-3 px-4 py-4">
+        <button
+          onClick={onClose}
+          className="rounded-full w-10 h-10 bg-white/15 hover:bg-white/25 transition"
+          title="Close"
+        >
+          ✕
+        </button>
+        <p className="font-semibold">① View once</p>
+      </div>
+
+      <div className="flex-1 min-h-0 flex items-center justify-center p-4">
+        {data.kind === "image" && (
+          <img
+            src={data.url}
+            alt="View once"
+            draggable={false}
+            className="max-h-full max-w-full object-contain rounded-xl"
+          />
+        )}
+        {data.kind === "video" && (
+          <video
+            src={data.url}
+            controls
+            autoPlay
+            playsInline
+            controlsList="nodownload noplaybackrate"
+            disablePictureInPicture
+            className="max-h-full max-w-full rounded-xl"
+          />
+        )}
+        {data.kind === "audio" && (
+          <div className="flex flex-col items-center gap-5 rounded-3xl bg-white/10 px-8 py-10">
+            <span className="text-6xl">🎤</span>
+            <audio
+              controls
+              autoPlay
+              controlsList="nodownload noplaybackrate"
+              className="w-72 max-w-full"
+            >
+              <source src={data.url} type={data.mime || undefined} />
+              <source src={mp3} type="audio/mpeg" />
+            </audio>
+          </div>
+        )}
+      </div>
+
+      <p className="shrink-0 text-center text-xs text-white/60 pb-5 px-6">
+        This can be opened only once. After you close it, it is gone.
+      </p>
+    </div>,
+    document.body
+  );
+}
+
+function OnceBubble({ m, mine }) {
+  const att = m.attachment;
+  const { socket } = useSocket();
+  const [opened, setOpened] = useState(!!att.opened);
+  const [viewing, setViewing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => setOpened(!!att.opened), [att.opened]);
+
+  // samne wale ne khola toh live "Opened"
+  useEffect(() => {
+    if (!socket) return;
+    const h = ({ id }) => id === m._id && setOpened(true);
+    socket.on("message:once-opened", h);
+    return () => socket.off("message:once-opened", h);
+  }, [socket, m._id]);
+
+  const label =
+    att.kind === "image" ? "Photo" : att.kind === "video" ? "Video" : "Voice message";
+
+  const open = async () => {
+    if (mine || opened || busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const { data } = await api.post(`/api/messages/${m._id}/open`);
+      setViewing(data);
+      setOpened(true);
+    } catch (e) {
+      if (e.response?.status === 410) setOpened(true);
+      else setErr("Could not open. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sub = opened
+    ? "Opened"
+    : mine
+    ? "View once · not opened yet"
+    : busy
+    ? "Opening..."
+    : "Tap to view once";
+
+  return (
+    <>
+      <button
+        onClick={open}
+        disabled={mine || opened}
+        className={`flex items-center gap-3 rounded-xl px-3 py-2 mb-1 min-w-[210px] pr-6 text-left transition ${
+          mine ? "bg-white/15" : "bg-soft"
+        } ${!mine && !opened ? "hover:opacity-80" : "opacity-70"}`}
+      >
+        <span
+          className={`shrink-0 w-10 h-10 rounded-full border-2 border-dashed flex items-center justify-center text-lg font-bold ${
+            mine ? "border-white/80" : "border-primary text-primary"
+          }`}
+        >
+          1
+        </span>
+        <span className="min-w-0">
+          <span className="block font-medium">{label}</span>
+          <span className="block text-xs opacity-70">{sub}</span>
+        </span>
+      </button>
+      {err && <p className="text-xs text-red-300 mb-1">{err}</p>}
+
+      {viewing && <OnceViewer data={viewing} onClose={() => setViewing(null)} />}
+    </>
+  );
+}
+
 export default function MessageBody({ m, mine }) {
   const att = m.attachment;
 
   return (
     <>
-      {att?.kind === "image" && <ImageBubble att={att} />}
-      {att?.kind === "video" && (
+      {att?.once && <OnceBubble m={m} mine={mine} />}
+      {att && !att.once && att.kind === "image" && <ImageBubble att={att} />}
+      {att && !att.once && att.kind === "video" && (
         <video
           src={att.url}
           controls
@@ -147,8 +297,12 @@ export default function MessageBody({ m, mine }) {
           style={{ maxWidth: "260px" }}
         />
       )}
-      {att?.kind === "audio" && <VoicePlayer att={att} mine={mine} />}
-      {att?.kind === "file" && <FileCard att={att} mine={mine} />}
+      {att && !att.once && att.kind === "audio" && (
+        <VoicePlayer att={att} mine={mine} />
+      )}
+      {att && !att.once && att.kind === "file" && (
+        <FileCard att={att} mine={mine} />
+      )}
 
       {m.text && (
         <p className="whitespace-pre-wrap break-words pr-6">{m.text}</p>

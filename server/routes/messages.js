@@ -284,4 +284,41 @@ router.delete("/:id", auth, async (req, res) => {
   }
 });
 
+
+
+// POST /api/messages/:id/open -> view once media sirf ek baar (sirf receiver ke liye)
+router.post("/:id/open", auth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!valid(id)) return res.status(400).json({ message: "Invalid message" });
+
+    const m = await Message.findById(id);
+    if (
+      !m ||
+      !m.attachment?.once ||
+      m.deletedForEveryone ||
+      String(m.receiver) !== String(req.userId)
+    ) {
+      return res.status(404).json({ message: "Not available" });
+    }
+
+    // sirf pehli baar kaam karega
+    const r = await Message.updateOne(
+      { _id: id, onceOpenedAt: null },
+      { $set: { onceOpenedAt: new Date() } }
+    );
+    if (!r.modifiedCount) {
+      return res.status(410).json({ message: "Already opened" });
+    }
+
+    req.app.get("io")?.to(String(m.sender)).emit("message:once-opened", { id });
+
+    const a = m.attachment;
+    res.json({ kind: a.kind, url: a.url, mime: a.mime, duration: a.duration });
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
+
 module.exports = router;

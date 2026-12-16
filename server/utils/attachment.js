@@ -14,15 +14,19 @@ function sanitizeAttachment(a) {
     size: Number(a.size) || 0,
     mime: String(a.mime || "").slice(0, 60),
     duration: Number(a.duration) || 0,
+    voice: !!a.voice,
+    // view once sirf photo / video / audio ke liye
+    once: !!a.once && a.kind !== "file",
   };
 }
 
 // chat list / reply mein dikhne wala chhota naam
 function attLabel(a) {
   if (!a) return "";
-  if (a.kind === "image") return "📷 Photo";
-  if (a.kind === "video") return "🎥 Video";
-  if (a.kind === "audio") return "🎤 Voice message";
+  const once = a.once ? "① " : "";
+  if (a.kind === "image") return `${once}📷 Photo`;
+  if (a.kind === "video") return `${once}🎥 Video`;
+  if (a.kind === "audio") return `${once}🎤 ${a.voice === false ? "Audio" : "Voice message"}`;
   return `📄 ${a.name || "Document"}`;
 }
 

@@ -16,6 +16,7 @@ const messageSchema = new mongoose.Schema(
     },
     text: { type: String, default: "", trim: true, maxlength: 2000 },
     attachment: { type: mongoose.Schema.Types.Mixed, default: null },
+    onceOpenedAt: { type: Date, default: null },
     delivered: { type: Boolean, default: false },
     read: { type: Boolean, default: false },
     seen: { type: Boolean, default: false },
@@ -33,6 +34,19 @@ const messageSchema = new mongoose.Schema(
 messageSchema.methods.toClient = function (me) {
   const o = this.toObject();
   const starred = (o.starredBy || []).some((id) => String(id) === String(me));
+
+  // view once: link kabhi client ko nahi jata (open route se milta hai)
+  if (o.attachment?.once) {
+    o.attachment = {
+      kind: o.attachment.kind,
+      once: true,
+      opened: !!o.onceOpenedAt,
+      voice: !!o.attachment.voice,
+      duration: o.attachment.duration || 0,
+    };
+  }
+
+  delete o.onceOpenedAt;
   delete o.starredBy;
   delete o.deletedFor;
   delete o.__v;
