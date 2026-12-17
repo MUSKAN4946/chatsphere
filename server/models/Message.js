@@ -35,7 +35,7 @@ messageSchema.methods.toClient = function (me) {
   const o = this.toObject();
   const starred = (o.starredBy || []).some((id) => String(id) === String(me));
 
-  // view once: link kabhi client ko nahi jata (open route se milta hai)
+  // view once: link aur caption dono client ko nahi jaate (open route se milte hain)
   if (o.attachment?.once) {
     o.attachment = {
       kind: o.attachment.kind,
@@ -44,6 +44,7 @@ messageSchema.methods.toClient = function (me) {
       voice: !!o.attachment.voice,
       duration: o.attachment.duration || 0,
     };
+    o.text = "";
   }
 
   delete o.onceOpenedAt;

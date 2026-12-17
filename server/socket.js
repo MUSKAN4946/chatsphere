@@ -75,7 +75,11 @@ function setupSocket(httpServer) {
                 id: String(orig._id),
                 text: orig.deletedForEveryone
                   ? "This message was deleted"
-                  : String(orig.text || attLabel(orig.attachment)).slice(0, 120),
+                      : String(
+                      orig.attachment?.once
+                        ? attLabel(orig.attachment)
+                        : orig.text || attLabel(orig.attachment)
+                    ).slice(0, 120),
                 sender: String(orig.sender),
               };
             }

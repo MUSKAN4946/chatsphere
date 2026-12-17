@@ -6,6 +6,7 @@ import CameraModal from "./CameraModal";
 const MAX_IMAGE_MB = 25;
 const MAX_VIDEO_MB = 100;
 const MAX_DOC_MB = 10;
+const MAX_AUDIO_MB = 25;
 const MAX_REC_SEC = 300;
 
 const mmss = (s) =>
@@ -48,8 +49,18 @@ const resizeImage = (file, max = 1600, quality = 0.82) =>
     img.src = url;
   });
 
+const audioDuration = (url) =>
+  new Promise((resolve) => {
+    const a = new Audio();
+    a.preload = "metadata";
+    a.onloadedmetadata = () =>
+      resolve(Number.isFinite(a.duration) ? Math.round(a.duration) : 0);
+    a.onerror = () => resolve(0);
+    a.src = url;
+  });
+
 /* ---------------- send se pehle preview ---------------- */
-function AttachPreview({ item, busy, progress, onCancel, onSend }) {
+function AttachPreview({ item, onCancel, onSend }) {
   const [caption, setCaption] = useState("");
   const [emoji, setEmoji] = useState(false);
   const [once, setOnce] = useState(false);
@@ -59,7 +70,11 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
       ? "Send document"
       : item.kind === "video"
       ? "Send video"
+      : item.kind === "audio"
+      ? "Send audio"
       : "Send photo";
+
+  const canOnce = item.kind !== "file" && item.kind !== "audio";
 
   return (
     <div className="fixed inset-0 z-[75] flex flex-col bg-black/95 text-white">
@@ -70,8 +85,7 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
       <div className="shrink-0 flex items-center gap-3 px-4 py-4">
         <button
           onClick={onCancel}
-          disabled={busy}
-          className="rounded-full w-10 h-10 bg-white/15 hover:bg-white/25 transition disabled:opacity-50"
+          className="rounded-full w-10 h-10 bg-white/15 hover:bg-white/25 transition"
           title="Cancel"
         >
           ✕
@@ -95,6 +109,13 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
             className="max-h-full max-w-full rounded-2xl shadow-2xl"
           />
         )}
+        {item.kind === "audio" && (
+          <div className="flex flex-col items-center gap-4 rounded-3xl bg-white/10 px-8 py-8 text-center">
+            <span className="text-6xl">🎵</span>
+            <p className="font-semibold break-all max-w-xs">{item.name}</p>
+            <audio src={item.url} controls className="w-72 max-w-full" />
+          </div>
+        )}
         {item.kind === "file" && (
           <div className="flex flex-col items-center gap-3 rounded-3xl bg-white/10 px-10 py-10 text-center max-w-xs">
             <span className="text-6xl">📄</span>
@@ -104,7 +125,7 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
         )}
       </div>
 
-      {once && item.kind !== "file" && (
+      {once && canOnce && (
         <p className="text-center text-xs text-white/70 pb-2">
           ① The receiver can open this only once.
         </p>
@@ -124,7 +145,7 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
               value={caption}
               onChange={(e) => setCaption(e.target.value.slice(0, 500))}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !busy) onSend(caption, once);
+                if (e.key === "Enter") onSend(caption, once);
               }}
               placeholder="Add a caption..."
               className="flex-1 min-w-0 bg-transparent px-2 py-3 text-sm placeholder-white/60 outline-none"
@@ -137,10 +158,9 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
             )}
           </div>
 
-          {item.kind !== "file" && (
+          {canOnce && (
             <button
               onClick={() => setOnce(!once)}
-              disabled={busy}
               title="View once"
               className={`shrink-0 w-11 h-11 rounded-full border-2 border-dashed text-base font-bold transition ${
                 once
@@ -154,19 +174,12 @@ function AttachPreview({ item, busy, progress, onCancel, onSend }) {
 
           <button
             onClick={() => onSend(caption, once)}
-            disabled={busy}
             title="Send"
-            className="shrink-0 w-14 h-14 rounded-full bg-white text-primary shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition disabled:opacity-70"
+            className="shrink-0 w-14 h-14 rounded-full bg-white text-primary shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition"
           >
-            {busy ? (
-              <span className="text-xs font-semibold">
-                {Math.round(progress * 100)}%
-              </span>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="currentColor" className="w-7 h-7">
-                <path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z" />
-              </svg>
-            )}
+            <svg viewBox="0 0 24 24" fill="currentColor" className="w-7 h-7">
+              <path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z" />
+            </svg>
           </button>
         </div>
       </div>
@@ -187,6 +200,8 @@ export default function Composer({
   socket,
   to,
   replyId,
+  setMessages,
+  meId,
   onSent,
   onToast,
 }) {
@@ -194,13 +209,12 @@ export default function Composer({
   const [emoji, setEmoji] = useState(false);
   const [pending, setPending] = useState(null);
   const [camera, setCamera] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [rec, setRec] = useState(null); // { secs }
   const [recOnce, setRecOnce] = useState(false);
 
   const mediaRef = useRef(null);
   const docRef = useRef(null);
+  const audioRef = useRef(null);
   const recRef = useRef(null);
   const chunksRef = useRef([]);
   const streamRef = useRef(null);
@@ -214,23 +228,97 @@ export default function Composer({
     bubbleColor ? "" : "bg-primary"
   }`;
 
-  // socket se attachment bhejo
-  const emit = (attachment, caption = "") =>
+  // socket se message bhejo, bana hua message wapas milta hai
+  const sendMsg = (attachment, caption = "") =>
     new Promise((resolve, reject) => {
       if (!socket) return reject(new Error("Not connected"));
       socket.emit(
         "message:send",
         { to, text: String(caption).trim(), replyTo: replyId, attachment },
-        (res) => {
-          if (res?.error) return reject(new Error(res.error));
-          onSent(res.message);
-          resolve();
-        }
+        (res) =>
+          res?.error ? reject(new Error(res.error)) : resolve(res.message)
       );
     });
 
+  /* ---------- upload peeche chalta hai, message turant dikhta hai ---------- */
+  const queueUpload = async (job) => {
+    const {
+      kind,
+      file,
+      previewUrl = "",
+      name,
+      caption = "",
+      once = false,
+      voice = false,
+      duration = 0,
+      mime,
+    } = job;
+
+    const id = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        _id: id,
+        sender: meId,
+        receiver: to,
+        text: once ? "" : String(caption).trim(),
+        createdAt: new Date().toISOString(),
+        pending: true,
+        progress: 0,
+        attachment: {
+          kind,
+          local: true,
+          url: previewUrl,
+          name,
+          size: file.size,
+          once,
+          voice,
+          duration,
+        },
+      },
+    ]);
+
+    try {
+      let f = file;
+      if (kind === "image" && !/gif|svg/.test(f.type)) {
+        f = await resizeImage(f);
+      }
+      const resource =
+        kind === "image" ? "image" : kind === "file" ? "raw" : "video";
+
+      const url = await uploadToCloudinary(f, resource, (p) =>
+        setMessages((prev) =>
+          prev.map((m) => (m._id === id ? { ...m, progress: p } : m))
+        )
+      );
+
+      const real = await sendMsg(
+        {
+          kind,
+          url,
+          name,
+          size: f.size,
+          mime: mime || f.type,
+          duration,
+          voice,
+          once,
+        },
+        caption
+      );
+
+      setMessages((prev) => prev.filter((m) => m._id !== id));
+      onSent(real);
+    } catch (err) {
+      setMessages((prev) => prev.filter((m) => m._id !== id));
+      onToast(err.message || "Could not send");
+    } finally {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    }
+  };
+
   /* ---------- file chunna ---------- */
-  const pick = (file, forced) => {
+  const pick = async (file, forced) => {
     if (!file) return;
     const kind =
       forced ||
@@ -238,6 +326,8 @@ export default function Composer({
         ? "image"
         : file.type.startsWith("video/")
         ? "video"
+        : file.type.startsWith("audio/")
+        ? "audio"
         : "file");
     const mb = file.size / 1048576;
 
@@ -247,66 +337,48 @@ export default function Composer({
     if (kind === "video" && mb > MAX_VIDEO_MB) {
       return onToast(`Video must be under ${MAX_VIDEO_MB} MB`);
     }
+    if (kind === "audio" && mb > MAX_AUDIO_MB) {
+      return onToast(`Audio must be under ${MAX_AUDIO_MB} MB`);
+    }
     if (kind === "file" && mb > MAX_DOC_MB) {
       return onToast(`Document must be under ${MAX_DOC_MB} MB`);
     }
 
-    setPending({
-      kind,
-      file,
-      url: kind === "file" ? "" : URL.createObjectURL(file),
-      name: file.name,
-      size: file.size,
-    });
+    const url = kind === "file" ? "" : URL.createObjectURL(file);
+    const duration = kind === "audio" ? await audioDuration(url) : 0;
+
+    setPending({ kind, file, url, name: file.name, size: file.size, duration });
     setMenu(false);
   };
 
   const closePending = () => {
     if (pending?.url) URL.revokeObjectURL(pending.url);
     setPending(null);
-    setProgress(0);
   };
 
-  const sendPending = async (caption, once) => {
-    if (!pending || busy) return;
+  const sendPending = (caption, once) => {
+    if (!pending) return;
     if (!cloudinaryReady()) {
       return onToast("Media sharing needs Cloudinary setup");
     }
-    setBusy(true);
-    setProgress(0);
-    try {
-      let file = pending.file;
-      if (pending.kind === "image" && !/gif|svg/.test(file.type)) {
-        file = await resizeImage(file);
-      }
-      const resource =
-        pending.kind === "image"
-          ? "image"
-          : pending.kind === "video"
-          ? "video"
-          : "raw";
-      const url = await uploadToCloudinary(file, resource, setProgress);
-      await emit(
-        {
-          kind: pending.kind,
-          url,
-          name: pending.name,
-          size: file.size,
-          mime: file.type,
-          once: !!once && pending.kind !== "file",
-        },
-        caption
-      );
-      closePending();
-    } catch (err) {
-      onToast(err.message || "Could not send");
-    } finally {
-      setBusy(false);
-    }
+    const p = pending;
+    setPending(null); // preview band, upload peeche chalega
+
+    queueUpload({
+      kind: p.kind,
+      file: p.file,
+      previewUrl: p.url,
+      name: p.name,
+      caption,
+      once: !!once && p.kind !== "file" && p.kind !== "audio",
+      voice: false,
+      duration: p.duration || 0,
+      mime: p.file.type,
+    });
   };
 
   /* ---------- voice message ---------- */
-  const finishRec = async () => {
+  const finishRec = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     setRec(null);
     const once = onceRef.current;
@@ -324,25 +396,15 @@ export default function Composer({
       type: mime,
     });
 
-    setBusy(true);
-    setProgress(0);
-    try {
-      const url = await uploadToCloudinary(file, "video", setProgress);
-      await emit({
-        kind: "audio",
-        url,
-        name: file.name,
-        size: file.size,
-        mime: mime.split(";")[0],
-        duration: Math.round(secs),
-        voice: true,
-        once,
-      });
-    } catch (err) {
-      onToast(err.message || "Could not send voice message");
-    } finally {
-      setBusy(false);
-    }
+    queueUpload({
+      kind: "audio",
+      file,
+      name: file.name,
+      once,
+      voice: true,
+      duration: Math.round(secs),
+      mime: mime.split(";")[0],
+    });
   };
 
   const stopRec = (cancel) => {
@@ -475,7 +537,52 @@ export default function Composer({
     );
   }
 
-  /* ---------- normal bar ---------- */
+  const menuItems = [
+    ["📄", "Document", "bg-violet-500", () => docRef.current?.click()],
+    ["🖼️", "Photos & videos", "bg-blue-500", () => mediaRef.current?.click()],
+    [
+      "📷",
+      "Camera",
+      "bg-rose-500",
+      () => {
+        setMenu(false);
+        setCamera(true);
+      },
+    ],
+    ["🎧", "Audio", "bg-orange-500", () => audioRef.current?.click()],
+    [
+      "👤",
+      "Contact",
+      "bg-sky-500",
+      () => {
+        setMenu(false);
+        onToast("Contact sharing arrives soon 👤");
+      },
+      true,
+    ],
+    [
+      "📊",
+      "Poll",
+      "bg-amber-500",
+      () => {
+        setMenu(false);
+        onToast("Polls arrive soon 📊");
+      },
+      true,
+    ],
+    [
+      "✨",
+      "New sticker",
+      "bg-emerald-500",
+      () => {
+        setMenu(false);
+        onToast("Stickers arrive soon ✨");
+      },
+      true,
+    ],
+  ];
+
+  /* ---------- normal bar (WhatsApp jaisa) ---------- */
   return (
     <>
       <div className="relative flex items-end gap-2 p-3 bg-surface border-t border-line">
@@ -489,107 +596,94 @@ export default function Composer({
           />
         )}
 
-        {/* emoji */}
-        <div className="relative z-20 shrink-0">
-          <button
-            onClick={() => {
-              setEmoji(!emoji);
-              setMenu(false);
-            }}
-            className="w-11 h-11 rounded-full text-xl hover:bg-soft transition"
-            title="Emoji"
-          >
-            😊
-          </button>
-          {emoji && (
-            <EmojiPicker
-              className="absolute bottom-full left-0 mb-2"
-              onPick={(e) => setText((t) => (t + e).slice(0, 2000))}
-            />
-          )}
-        </div>
+        {/* ek hi pill: 📎 + 😊 + text */}
+        <div className="relative flex-1 min-w-0 flex items-end rounded-3xl bg-soft pl-1 pr-3 focus-within:ring-2 focus-within:ring-primary/40 transition">
+          {!editing && (
+            <div className="relative z-20 shrink-0">
+              <button
+                onClick={() => {
+                  setMenu(!menu);
+                  setEmoji(false);
+                }}
+                className="w-11 h-11 rounded-full text-xl hover:bg-line/60 transition"
+                title="Attach"
+              >
+                📎
+              </button>
 
-        {/* attach */}
-        {!editing && (
+              {menu && (
+                <div className="absolute bottom-full left-0 mb-2 w-60 rounded-2xl bg-surface text-main border border-line shadow-2xl py-2 text-sm">
+                  {menuItems.map(([icon, label, color, fn, soon]) => (
+                    <button
+                      key={label}
+                      onClick={fn}
+                      className="w-full flex items-center gap-3 px-4 py-2 text-left hover:bg-soft transition"
+                    >
+                      <span
+                        className={`w-9 h-9 rounded-full ${color} text-white flex items-center justify-center`}
+                      >
+                        {icon}
+                      </span>
+                      <span className="flex-1 font-medium">{label}</span>
+                      {soon && (
+                        <span className="text-[10px] rounded-full bg-soft px-2 py-0.5 text-muted">
+                          Soon
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="relative z-20 shrink-0">
             <button
               onClick={() => {
-                setMenu(!menu);
-                setEmoji(false);
+                setEmoji(!emoji);
+                setMenu(false);
               }}
-              className="w-11 h-11 rounded-full text-xl hover:bg-soft transition"
-              title="Attach"
+              className="w-11 h-11 rounded-full text-xl hover:bg-line/60 transition"
+              title="Emoji"
             >
-              📎
+              😊
             </button>
-
-            {menu && (
-              <div className="absolute bottom-full left-0 mb-2 w-56 rounded-2xl bg-surface text-main border border-line shadow-2xl py-2 text-sm">
-                {[
-                  ["🖼️", "Photos & videos", "bg-blue-500", () => mediaRef.current?.click()],
-                  ["📄", "Document", "bg-violet-500", () => docRef.current?.click()],
-                  [
-                    "📷",
-                    "Camera",
-                    "bg-rose-500",
-                    () => {
-                      setMenu(false);
-                      setCamera(true);
-                    },
-                  ],
-                ].map(([icon, label, color, fn]) => (
-                  <button
-                    key={label}
-                    onClick={fn}
-                    className="w-full flex items-center gap-3 px-4 py-2 text-left hover:bg-soft transition"
-                  >
-                    <span
-                      className={`w-9 h-9 rounded-full ${color} text-white flex items-center justify-center`}
-                    >
-                      {icon}
-                    </span>
-                    <span className="font-medium">{label}</span>
-                  </button>
-                ))}
-              </div>
+            {emoji && (
+              <EmojiPicker
+                className="absolute bottom-full left-0 mb-2"
+                onPick={(e) => setText((t) => (t + e).slice(0, 2000))}
+              />
             )}
           </div>
-        )}
 
-        <textarea
-          ref={inputRef}
-          rows={1}
-          value={text}
-          onChange={onType}
-          onKeyDown={onKeyDown}
-          placeholder="Type a message"
-          className="flex-1 max-h-32 resize-none rounded-2xl bg-soft px-5 py-3 text-sm text-main placeholder-muted outline-none focus:ring-2 focus:ring-primary/40"
-        />
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={text}
+            onChange={onType}
+            onKeyDown={onKeyDown}
+            placeholder="Type a message"
+            className="flex-1 min-w-0 max-h-32 resize-none bg-transparent px-2 py-3 text-sm text-main placeholder-muted outline-none"
+          />
+        </div>
 
         {hasText || editing ? (
           <button
             onClick={onSend}
             disabled={!hasText}
             style={sendStyle}
-            className={`${sendCls} px-6 py-3 text-sm`}
+            className={`${sendCls} px-6 h-12 text-sm`}
           >
             {editing ? "Save" : "Send"}
           </button>
         ) : (
           <button
             onClick={startRec}
-            disabled={busy}
             style={sendStyle}
             className={`${sendCls} w-12 h-12 flex items-center justify-center text-xl`}
             title="Record voice message"
           >
-            {busy ? (
-              <span className="text-[11px] font-semibold">
-                {Math.round(progress * 100)}%
-              </span>
-            ) : (
-              "🎤"
-            )}
+            🎤
           </button>
         )}
       </div>
@@ -617,6 +711,17 @@ export default function Composer({
           pick(f, "file");
         }}
       />
+      <input
+        ref={audioRef}
+        type="file"
+        accept="audio/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          pick(f, "audio");
+        }}
+      />
 
       {camera && (
         <CameraModal
@@ -629,8 +734,6 @@ export default function Composer({
       {pending && (
         <AttachPreview
           item={pending}
-          busy={busy}
-          progress={progress}
           onCancel={closePending}
           onSend={sendPending}
         />

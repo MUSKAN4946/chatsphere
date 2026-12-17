@@ -56,6 +56,8 @@ router.get("/conversations", auth, async (req, res) => {
         last: {
           text: r.last.deletedForEveryone
             ? "🚫 This message was deleted"
+            : r.last.attachment?.once
+            ? attLabel(r.last.attachment)
             : r.last.text || attLabel(r.last.attachment),
           sender: r.last.sender,
           createdAt: r.last.createdAt,
@@ -87,7 +89,9 @@ router.get("/starred", auth, async (req, res) => {
           const fromMe = String(m.sender._id) === String(req.userId);
           return {
             _id: m._id,
-            text: m.text || attLabel(m.attachment),
+              text: m.attachment?.once
+              ? attLabel(m.attachment)
+              : m.text || attLabel(m.attachment),
             createdAt: m.createdAt,
             fromMe,
             partner: fromMe ? m.receiver : m.sender,
@@ -314,7 +318,13 @@ router.post("/:id/open", auth, async (req, res) => {
     req.app.get("io")?.to(String(m.sender)).emit("message:once-opened", { id });
 
     const a = m.attachment;
-    res.json({ kind: a.kind, url: a.url, mime: a.mime, duration: a.duration });
+      res.json({
+      kind: a.kind,
+      url: a.url,
+      mime: a.mime,
+      duration: a.duration,
+      text: m.text || "",
+    });
   } catch (err) {
     res.status(500).json({ message: "Server error" });
   }

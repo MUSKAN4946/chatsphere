@@ -1762,7 +1762,7 @@ export default function Chat() {
                               : "bg-surface text-main border border-line rounded-bl-md"
                           }`}
                         >
-                          {!deleted && (
+                            {!deleted && !m.pending && (
                             <button
                               onClick={() =>
                                 setMenuFor(menuFor === m._id ? null : m._id)
@@ -1937,6 +1937,8 @@ export default function Chat() {
               to={selected._id}
               replyId={replyTo?._id}
               onToast={showToast}
+              setMessages={setMessages}
+              meId={user.id}
               onSent={(msg) => {
                 if (selectedRef.current?._id === msg.receiver) {
                   setMessages((prev) => [...prev, msg]);

@@ -9,7 +9,9 @@ export const attLabel = (a) => {
   const once = a.once ? "① " : "";
   if (a.kind === "image") return `${once}📷 Photo`;
   if (a.kind === "video") return `${once}🎥 Video`;
-  if (a.kind === "audio") return `${once}🎤 ${a.voice === false ? "Audio" : "Voice message"}`;
+  if (a.kind === "audio") {
+    return `${once}🎤 ${a.voice === false ? "Audio" : "Voice message"}`;
+  }
   return `📄 ${a.name || "Document"}`;
 };
 
@@ -23,11 +25,13 @@ const fmtSize = (n) =>
     ? `${Math.max(1, Math.round(n / 1024))} KB`
     : `${(n / 1048576).toFixed(1)} MB`;
 
+/* ---------- audio / voice player ---------- */
 function VoicePlayer({ att, mine }) {
   const ref = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState(0);
   const total = att.duration || 0;
+  const isFile = att.voice === false; // gaane / audio file
   // purane browsers (jaise Safari) ke liye mp3 ka option
   const mp3 = att.url.replace(/\.[a-z0-9]+$/i, ".mp3");
 
@@ -68,6 +72,9 @@ function VoicePlayer({ att, mine }) {
       </button>
 
       <div className="flex-1 min-w-0">
+        {isFile && (
+          <p className="text-xs font-medium truncate mb-1">{att.name}</p>
+        )}
         <input
           type="range"
           min="0"
@@ -87,7 +94,7 @@ function VoicePlayer({ att, mine }) {
         </p>
       </div>
 
-      <span className="text-lg shrink-0">🎤</span>
+      <span className="text-lg shrink-0">{isFile ? "🎵" : "🎤"}</span>
     </div>
   );
 }
@@ -134,6 +141,141 @@ function FileCard({ att, mine }) {
       </span>
       <span className="text-lg">⬇</span>
     </a>
+  );
+}
+
+/* ---------- bhejte waqt (upload chal raha hai) ---------- */
+function Ring({ pct }) {
+  const r = 18;
+  const c = 2 * Math.PI * r;
+  return (
+    <div className="relative w-14 h-14">
+      <svg viewBox="0 0 44 44" className="w-14 h-14 -rotate-90">
+        <circle
+          cx="22"
+          cy="22"
+          r={r}
+          fill="rgba(0,0,0,.45)"
+          stroke="rgba(255,255,255,.3)"
+          strokeWidth="3"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r={r}
+          fill="none"
+          stroke="#fff"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - pct / 100)}
+        />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-white">
+        {pct}%
+      </span>
+    </div>
+  );
+}
+
+function PendingBody({ m, mine }) {
+  const att = m.attachment;
+  const pct = Math.round((m.progress || 0) * 100);
+
+  let body = null;
+
+  if (att.once) {
+    body = (
+      <div
+        className={`flex items-center gap-3 rounded-xl px-3 py-2 mb-1 min-w-[210px] pr-6 ${
+          mine ? "bg-white/15" : "bg-soft"
+        }`}
+      >
+        <span className="shrink-0 w-10 h-10 rounded-full border-2 border-dashed border-white/80 flex items-center justify-center text-lg font-bold">
+          1
+        </span>
+        <span className="min-w-0">
+          <span className="block font-medium">
+            {att.kind === "image" ? "Photo" : att.kind === "video" ? "Video" : "Voice message"}
+          </span>
+          <span className="block text-xs opacity-70">Sending... {pct}%</span>
+        </span>
+      </div>
+    );
+  } else if (att.kind === "image") {
+    body = (
+      <div className="relative inline-block mb-1">
+        <img
+          src={att.url}
+          alt=""
+          draggable={false}
+          className="rounded-xl max-h-72 w-auto object-cover"
+          style={{ maxWidth: "260px" }}
+        />
+        <div className="absolute inset-0 rounded-xl bg-black/25 flex items-center justify-center">
+          <Ring pct={pct} />
+        </div>
+      </div>
+    );
+  } else if (att.kind === "video") {
+    body = (
+      <div className="relative inline-block mb-1">
+        <video
+          src={`${att.url}#t=0.1`}
+          preload="metadata"
+          muted
+          playsInline
+          className="rounded-xl max-h-72 max-w-full"
+          style={{ maxWidth: "260px" }}
+        />
+        <div className="absolute inset-0 rounded-xl bg-black/25 flex items-center justify-center">
+          <Ring pct={pct} />
+        </div>
+      </div>
+    );
+  } else if (att.kind === "audio") {
+    body = (
+      <div className="flex items-center gap-3 min-w-[230px] pr-6 mb-1">
+        <span className="text-2xl">{att.voice === false ? "🎵" : "🎤"}</span>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium truncate">
+            {att.voice === false ? att.name : "Sending voice message..."}
+          </p>
+          <div className="h-1 rounded-full bg-white/30 mt-2 overflow-hidden">
+            <div
+              className="h-full bg-white transition-all"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+        <span className="text-xs opacity-80">{pct}%</span>
+      </div>
+    );
+  } else {
+    body = (
+      <div
+        className={`flex items-center gap-3 rounded-xl px-3 py-2 mb-1 min-w-[220px] pr-6 ${
+          mine ? "bg-white/15" : "bg-soft"
+        }`}
+      >
+        <span className="text-3xl">📄</span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium truncate">{att.name}</span>
+          <span className="block text-xs opacity-70">
+            {fmtSize(att.size)} · {pct}%
+          </span>
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {body}
+      {m.text && (
+        <p className="whitespace-pre-wrap break-words pr-6">{m.text}</p>
+      )}
+    </>
   );
 }
 
@@ -198,6 +340,14 @@ function OnceViewer({ data, onClose }) {
           </div>
         )}
       </div>
+
+      {data.text && (
+        <div className="shrink-0 px-6 pb-3 text-center">
+          <span className="inline-block max-w-xl rounded-2xl bg-white/15 px-4 py-2 text-sm whitespace-pre-wrap break-words">
+            {data.text}
+          </span>
+        </div>
+      )}
 
       <p className="shrink-0 text-center text-xs text-white/60 pb-5 px-6">
         This can be opened only once. After you close it, it is gone.
@@ -282,6 +432,8 @@ function OnceBubble({ m, mine }) {
 
 export default function MessageBody({ m, mine }) {
   const att = m.attachment;
+
+  if (m.pending && att) return <PendingBody m={m} mine={mine} />;
 
   return (
     <>
