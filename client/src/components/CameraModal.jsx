@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+const MAX_VIDEO_SEC = 60;
+
 const FILTERS = [
   { id: "none", name: "Normal", f: {} },
   { id: "vivid", name: "Vivid", f: { saturate: 1.5, contrast: 1.1 } },
@@ -103,18 +105,30 @@ async function bake(rawUrl, filter) {
   );
 }
 
+const mmss = (s) =>
+  `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
 export default function CameraModal({ onCapture, onClose, onToast }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const recRef = useRef(null);
+  const chunksRef = useRef([]);
+  const timerRef = useRef(null);
+  const startedAt = useRef(0);
+
+  const [mode, setMode] = useState("photo"); // photo | video
   const [facing, setFacing] = useState("user");
   const [ready, setReady] = useState(false);
-  const [shot, setShot] = useState(null); // { rawUrl }
+  const [shot, setShot] = useState(null); // photo: { rawUrl } | video: { video, url, file }
   const [filterId, setFilterId] = useState("none");
   const [busy, setBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [secs, setSecs] = useState(0);
 
   const filter = FILTERS.find((x) => x.id === filterId) || FILTERS[0];
-  const css = cssOf(filter.f);
+  const css = mode === "photo" ? cssOf(filter.f) : "none";
 
+  // camera chalu (video mode mein mic bhi)
   useEffect(() => {
     let cancelled = false;
     setReady(false);
@@ -124,7 +138,7 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
         streamRef.current?.getTracks().forEach((t) => t.stop());
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: facing },
-          audio: false,
+          audio: mode === "video",
         });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -134,7 +148,11 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
         if (videoRef.current) videoRef.current.srcObject = stream;
         setReady(true);
       } catch {
-        onToast("Camera permission is needed");
+        onToast(
+          mode === "video"
+            ? "Camera and microphone permission is needed"
+            : "Camera permission is needed"
+        );
         onClose();
       }
     })();
@@ -142,14 +160,21 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
     return () => {
       cancelled = true;
     };
-  }, [facing]);
+  }, [facing, mode]);
 
   useEffect(
-    () => () => streamRef.current?.getTracks().forEach((t) => t.stop()),
+    () => () => {
+      clearInterval(timerRef.current);
+      if (recRef.current && recRef.current.state !== "inactive") {
+        recRef.current.onstop = null;
+        recRef.current.stop();
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    },
     []
   );
 
-  // bina filter wali asli photo khinchte hain (filter baad mein lagta hai)
+  // ---------- photo ----------
   const capture = () => {
     const v = videoRef.current;
     if (!v || !v.videoWidth) return;
@@ -169,8 +194,65 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
     );
   };
 
+  // ---------- video ----------
+  const stopRecording = () => {
+    clearInterval(timerRef.current);
+    setRecording(false);
+    if (recRef.current && recRef.current.state !== "inactive") {
+      recRef.current.stop();
+    }
+  };
+
+  const startRecording = () => {
+    const stream = streamRef.current;
+    if (!stream || typeof MediaRecorder === "undefined") {
+      return onToast("Video recording is not supported in this browser");
+    }
+    const types = [
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
+      "video/webm",
+      "video/mp4",
+    ];
+    const mimeType = types.find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
+    const r = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+
+    chunksRef.current = [];
+    r.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
+    r.onstop = () => {
+      const type = (r.mimeType || mimeType || "video/webm").split(";")[0];
+      const ext = type.includes("mp4") ? "mp4" : "webm";
+      const file = new File(chunksRef.current, `video-${Date.now()}.${ext}`, {
+        type,
+      });
+      setShot({ video: true, url: URL.createObjectURL(file), file });
+    };
+
+    recRef.current = r;
+    startedAt.current = Date.now();
+    r.start();
+    setRecording(true);
+    setSecs(0);
+    timerRef.current = setInterval(() => {
+      const s = Math.floor((Date.now() - startedAt.current) / 1000);
+      setSecs(s);
+      if (s >= MAX_VIDEO_SEC) stopRecording();
+    }, 250);
+  };
+
+  const retake = () => {
+    if (shot?.rawUrl) URL.revokeObjectURL(shot.rawUrl);
+    if (shot?.url) URL.revokeObjectURL(shot.url);
+    setShot(null);
+    setSecs(0);
+  };
+
   const useShot = async () => {
     if (!shot || busy) return;
+    if (shot.video) {
+      onCapture(shot.file);
+      return onClose();
+    }
     setBusy(true);
     try {
       const file = await bake(shot.rawUrl, filter);
@@ -180,11 +262,6 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
       onToast("Could not save photo");
       setBusy(false);
     }
-  };
-
-  const retake = () => {
-    if (shot) URL.revokeObjectURL(shot.rawUrl);
-    setShot(null);
   };
 
   return (
@@ -197,10 +274,19 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
         >
           ✕
         </button>
-        <p className="font-semibold">Camera</p>
+        <p className="font-semibold">
+          {recording ? (
+            <span className="inline-flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+              {mmss(secs)}
+            </span>
+          ) : (
+            "Camera"
+          )}
+        </p>
         <button
           onClick={() => setFacing(facing === "user" ? "environment" : "user")}
-          disabled={!!shot}
+          disabled={!!shot || recording}
           className="rounded-full w-10 h-10 bg-white/15 hover:bg-white/25 transition disabled:opacity-40"
           title="Switch camera"
         >
@@ -219,7 +305,7 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
             shot ? "hidden" : ""
           } ${facing === "user" ? "-scale-x-100" : ""}`}
         />
-        {shot && (
+        {shot && !shot.video && (
           <img
             src={shot.rawUrl}
             alt="Captured"
@@ -227,27 +313,61 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
             className="max-h-full max-w-full rounded-2xl object-contain"
           />
         )}
+        {shot?.video && (
+          <video
+            src={shot.url}
+            controls
+            autoPlay
+            loop
+            playsInline
+            className="max-h-full max-w-full rounded-2xl"
+          />
+        )}
         {!ready && !shot && (
           <p className="absolute text-sm text-white/70">Starting camera...</p>
         )}
       </div>
 
-      {/* filters */}
-      <div className="shrink-0 flex gap-2 overflow-x-auto px-4 pb-3">
-        {FILTERS.map((x) => (
-          <button
-            key={x.id}
-            onClick={() => setFilterId(x.id)}
-            className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-medium transition ${
-              filterId === x.id
-                ? "bg-white text-slate-900"
-                : "bg-white/15 hover:bg-white/25"
-            }`}
-          >
-            {x.name}
-          </button>
-        ))}
-      </div>
+      {/* filters (sirf photo mein) */}
+      {mode === "photo" && !shot?.video && (
+        <div className="shrink-0 flex gap-2 overflow-x-auto px-4 pb-3">
+          {FILTERS.map((x) => (
+            <button
+              key={x.id}
+              onClick={() => setFilterId(x.id)}
+              className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+                filterId === x.id
+                  ? "bg-white text-slate-900"
+                  : "bg-white/15 hover:bg-white/25"
+              }`}
+            >
+              {x.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Photo | Video */}
+      {!shot && !recording && (
+        <div className="shrink-0 flex justify-center pb-3">
+          <div className="flex rounded-full bg-white/15 p-1">
+            {[
+              ["photo", "📷 Photo"],
+              ["video", "🎥 Video"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setMode(key)}
+                className={`rounded-full px-5 py-1.5 text-sm font-medium transition ${
+                  mode === key ? "bg-white text-slate-900" : "text-white/80"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="shrink-0 flex items-center justify-center gap-6 pb-6 pt-2">
         {shot ? (
@@ -263,16 +383,33 @@ export default function CameraModal({ onCapture, onClose, onToast }) {
               disabled={busy}
               className="rounded-full bg-primary px-6 py-3 text-sm font-semibold hover:opacity-90 transition disabled:opacity-60"
             >
-              {busy ? "Saving..." : "Use photo"}
+              {busy ? "Saving..." : shot.video ? "Use video" : "Use photo"}
             </button>
           </>
-        ) : (
+        ) : mode === "photo" ? (
           <button
             onClick={capture}
             disabled={!ready}
             className="w-16 h-16 rounded-full border-4 border-white bg-white/20 hover:bg-white/40 active:scale-95 transition disabled:opacity-40"
             title="Take photo"
           />
+        ) : recording ? (
+          <button
+            onClick={stopRecording}
+            className="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center active:scale-95 transition"
+            title="Stop"
+          >
+            <span className="w-6 h-6 rounded-md bg-red-500" />
+          </button>
+        ) : (
+          <button
+            onClick={startRecording}
+            disabled={!ready}
+            className="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center active:scale-95 transition disabled:opacity-40"
+            title="Start recording"
+          >
+            <span className="w-10 h-10 rounded-full bg-red-500" />
+          </button>
         )}
       </div>
     </div>

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import api from "../api";
 import { useSocket } from "../context/SocketContext";
 import PhotoViewer from "./PhotoViewer";
+import { ContactCard, PollBubble, StickerBubble } from "./ExtraBubbles";
 
 export const attLabel = (a) => {
   if (!a) return "";
@@ -12,6 +13,9 @@ export const attLabel = (a) => {
   if (a.kind === "audio") {
     return `${once}🎤 ${a.voice === false ? "Audio" : "Voice message"}`;
   }
+  if (a.kind === "sticker") return "✨ Sticker";
+  if (a.kind === "poll") return `📊 ${a.poll?.question || "Poll"}`;
+  if (a.kind === "contact") return `👤 ${a.contact?.username || "Contact"}`;
   return `📄 ${a.name || "Document"}`;
 };
 
@@ -202,7 +206,7 @@ function PendingBody({ m, mine }) {
         </span>
       </div>
     );
-  } else if (att.kind === "image") {
+    } else if (att.kind === "image" || att.kind === "sticker") {
     body = (
       <div className="relative inline-block mb-1">
         <img
@@ -438,6 +442,9 @@ export default function MessageBody({ m, mine }) {
   return (
     <>
       {att?.once && <OnceBubble m={m} mine={mine} />}
+      {att?.kind === "sticker" && <StickerBubble att={att} />}
+      {att?.kind === "contact" && <ContactCard att={att} mine={mine} />}
+      {att?.kind === "poll" && <PollBubble m={m} mine={mine} />}
       {att && !att.once && att.kind === "image" && <ImageBubble att={att} />}
       {att && !att.once && att.kind === "video" && (
         <video

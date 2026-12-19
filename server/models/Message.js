@@ -16,6 +16,10 @@ const messageSchema = new mongoose.Schema(
     },
     text: { type: String, default: "", trim: true, maxlength: 2000 },
     attachment: { type: mongoose.Schema.Types.Mixed, default: null },
+    pollVotes: { type: mongoose.Schema.Types.Mixed, default: {} },
+    reactions: { type: mongoose.Schema.Types.Mixed, default: {} },
+    pinnedUntil: { type: Date, default: null },
+    forwarded: { type: Boolean, default: false },
     onceOpenedAt: { type: Date, default: null },
     delivered: { type: Boolean, default: false },
     read: { type: Boolean, default: false },
@@ -47,6 +51,37 @@ messageSchema.methods.toClient = function (me) {
     o.text = "";
   }
 
+  // poll: har option ke votes aur mere votes
+  if (o.attachment?.kind === "poll") {
+    const votes = o.pollVotes || {};
+    const counts = o.attachment.poll.options.map(() => 0);
+    Object.values(votes).forEach((arr) =>
+      (arr || []).forEach((i) => {
+        if (counts[i] !== undefined) counts[i] += 1;
+      })
+    );
+    o.attachment = {
+      ...o.attachment,
+      poll: {
+        ...o.attachment.poll,
+        counts,
+        mine: votes[String(me)] || [],
+        voters: Object.values(votes).filter((a) => (a || []).length).length,
+      },
+    };
+  }
+
+  // reactions: emoji ke hisaab se group
+  const grouped = {};
+  Object.entries(o.reactions || {}).forEach(([uid, emoji]) => {
+    if (!emoji) return;
+    if (!grouped[emoji]) grouped[emoji] = { emoji, count: 0, mine: false };
+    grouped[emoji].count += 1;
+    if (String(uid) === String(me)) grouped[emoji].mine = true;
+  });
+  o.reactions = Object.values(grouped);
+
+  delete o.pollVotes;
   delete o.onceOpenedAt;
   delete o.starredBy;
   delete o.deletedFor;

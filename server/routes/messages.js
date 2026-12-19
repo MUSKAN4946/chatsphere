@@ -331,4 +331,243 @@ router.post("/:id/open", auth, async (req, res) => {
 });
 
 
+// PUT /api/messages/:id/vote  { option }  (poll mein vote / vote hatao)
+router.put("/:id/vote", auth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!valid(id)) return res.status(400).json({ message: "Invalid message" });
+
+    const m = await Message.findById(id);
+    if (
+      !m ||
+      !involved(m, req.userId) ||
+      m.attachment?.kind !== "poll" ||
+      m.deletedForEveryone
+    ) {
+      return res.status(404).json({ message: "Poll not found" });
+    }
+
+    const option = Number(req.body.option);
+    const n = m.attachment.poll.options.length;
+    if (!Number.isInteger(option) || option < 0 || option >= n) {
+      return res.status(400).json({ message: "Invalid option" });
+    }
+
+    const cur = [...(m.pollVotes?.[String(req.userId)] || [])];
+    let next;
+    if (m.attachment.poll.multi) {
+      next = cur.includes(option)
+        ? cur.filter((x) => x !== option)
+        : [...cur, option];
+    } else {
+      next = cur.includes(option) ? [] : [option];
+    }
+
+    await Message.updateOne(
+      { _id: id },
+      { $set: { [`pollVotes.${req.userId}`]: next } }
+    );
+
+    const fresh = await Message.findById(id);
+    const io = req.app.get("io");
+    [String(fresh.sender), String(fresh.receiver)].forEach((uid) =>
+      io?.to(uid).emit("message:updated", fresh.toClient(uid))
+    );
+
+    res.json(fresh.toClient(req.userId));
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
+
+// PUT /api/messages/:id/react  { emoji }  (wahi emoji dobara = hatao, naya = badlo)
+router.put("/:id/react", auth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!valid(id)) return res.status(400).json({ message: "Invalid message" });
+
+    const emoji = String(req.body.emoji || "").trim();
+    if (!emoji || emoji.length > 16) {
+      return res.status(400).json({ message: "Invalid reaction" });
+    }
+
+    const m = await Message.findById(id);
+    if (!m || !involved(m, req.userId) || m.deletedForEveryone) {
+      return res.status(404).json({ message: "Message not found" });
+    }
+
+    const me = String(req.userId);
+    const cur = m.reactions?.[me];
+    await Message.updateOne(
+      { _id: id },
+      cur === emoji
+        ? { $unset: { [`reactions.${me}`]: "" } }
+        : { $set: { [`reactions.${me}`]: emoji } }
+    );
+
+    const fresh = await Message.findById(id);
+    const io = req.app.get("io");
+    [...new Set([String(fresh.sender), String(fresh.receiver)])].forEach((uid) =>
+      io?.to(uid).emit("message:updated", fresh.toClient(uid))
+    );
+
+    res.json(fresh.toClient(me));
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
+// PUT /api/messages/:id/pin  { days: 1 | 7 | 30 }
+router.put("/:id/pin", auth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!valid(id)) return res.status(400).json({ message: "Invalid message" });
+
+    const days = Number(req.body.days);
+    if (![1, 7, 30].includes(days)) {
+      return res.status(400).json({ message: "Invalid duration" });
+    }
+
+    const m = await Message.findById(id);
+    if (
+      !m ||
+      !involved(m, req.userId) ||
+      m.deletedForEveryone ||
+      m.attachment?.once
+    ) {
+      return res.status(404).json({ message: "Message not found" });
+    }
+
+    const me = String(req.userId);
+    const partner = String(m.sender) === me ? m.receiver : m.sender;
+    const active = await Message.countDocuments({
+      _id: { $ne: id },
+      pinnedUntil: { $gt: new Date() },
+      deletedForEveryone: { $ne: true },
+      $or: [
+        { sender: me, receiver: partner },
+        { sender: partner, receiver: me },
+      ],
+    });
+    if (active >= 3) {
+      return res.status(400).json({ message: "You can pin up to 3 messages" });
+    }
+
+    m.pinnedUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    await m.save();
+
+    const io = req.app.get("io");
+    [...new Set([String(m.sender), String(m.receiver)])].forEach((uid) =>
+      io?.to(uid).emit("message:updated", m.toClient(uid))
+    );
+
+    res.json(m.toClient(me));
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
+// DELETE /api/messages/:id/pin
+router.delete("/:id/pin", auth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!valid(id)) return res.status(400).json({ message: "Invalid message" });
+
+    const m = await Message.findById(id);
+    if (!m || !involved(m, req.userId)) {
+      return res.status(404).json({ message: "Message not found" });
+    }
+
+    m.pinnedUntil = null;
+    await m.save();
+
+    const io = req.app.get("io");
+    [...new Set([String(m.sender), String(m.receiver)])].forEach((uid) =>
+      io?.to(uid).emit("message:updated", m.toClient(uid))
+    );
+
+    res.json(m.toClient(String(req.userId)));
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
+// POST /api/messages/forward  { ids: [], to: [] }
+router.post("/forward", auth, async (req, res) => {
+  try {
+    const me = String(req.userId);
+    const ids = (Array.isArray(req.body.ids) ? req.body.ids : [])
+      .filter(valid)
+      .slice(0, 20);
+    const targets = [
+      ...new Set(
+        (Array.isArray(req.body.to) ? req.body.to : []).filter(valid).map(String)
+      ),
+    ].slice(0, 10);
+
+    if (!ids.length || !targets.length) {
+      return res.status(400).json({ message: "Nothing to forward" });
+    }
+
+    const originals = await Message.find({ _id: { $in: ids } }).sort({
+      createdAt: 1,
+    });
+    const ok = originals.filter(
+      (m) =>
+        involved(m, me) &&
+        !m.deletedForEveryone &&
+        !m.attachment?.once &&
+        !(m.deletedFor || []).some((u) => String(u) === me)
+    );
+    if (!ok.length) {
+      return res.status(400).json({ message: "These messages cannot be forwarded" });
+    }
+
+    const meUser = await User.findById(me).select("blocked");
+    const io = req.app.get("io");
+    const created = [];
+
+    for (const t of targets) {
+      const isSelf = t === me;
+      if (!isSelf) {
+        const other = await User.findById(t).select("blocked");
+        if (!other) continue;
+        const blocked =
+          (meUser?.blocked || []).some((x) => String(x) === t) ||
+          other.blocked.some((x) => String(x) === me);
+        if (blocked) continue;
+      }
+
+      for (const m of ok) {
+        const now = new Date();
+        const online = !isSelf && !!io?.onlineUsers?.has(t);
+        const nm = await Message.create({
+          sender: me,
+          receiver: t,
+          text: m.text,
+          attachment: m.attachment
+            ? JSON.parse(JSON.stringify(m.attachment))
+            : null,
+          forwarded: true,
+          delivered: isSelf ? true : online,
+          deliveredAt: isSelf || online ? now : null,
+          read: isSelf,
+          seen: isSelf,
+          seenAt: isSelf ? now : null,
+        });
+        if (!isSelf) io?.to(t).emit("message:new", nm.toClient(t));
+        created.push(nm.toClient(me));
+      }
+    }
+
+    res.json({ messages: created });
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+});
+
+
+
+
 module.exports = router;

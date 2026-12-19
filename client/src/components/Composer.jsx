@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { cloudinaryReady, uploadToCloudinary } from "../cloudinary";
 import EmojiPicker from "./EmojiPicker";
 import CameraModal from "./CameraModal";
+import ContactPicker from "./ContactPicker";
+import PollCreator from "./PollCreator";
+import StickerMaker from "./StickerMaker";
 
 const MAX_IMAGE_MB = 25;
 const MAX_VIDEO_MB = 100;
@@ -209,6 +212,9 @@ export default function Composer({
   const [emoji, setEmoji] = useState(false);
   const [pending, setPending] = useState(null);
   const [camera, setCamera] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
   const [rec, setRec] = useState(null); // { secs }
   const [recOnce, setRecOnce] = useState(false);
 
@@ -239,6 +245,15 @@ export default function Composer({
           res?.error ? reject(new Error(res.error)) : resolve(res.message)
       );
     });
+
+  // contact / poll (upload ki zaroorat nahi)
+  const sendDirect = async (attachment) => {
+    try {
+      onSent(await sendMsg(attachment));
+    } catch (err) {
+      onToast(err.message || "Could not send");
+    }
+  };
 
   /* ---------- upload peeche chalta hai, message turant dikhta hai ---------- */
   const queueUpload = async (job) => {
@@ -285,7 +300,11 @@ export default function Composer({
         f = await resizeImage(f);
       }
       const resource =
-        kind === "image" ? "image" : kind === "file" ? "raw" : "video";
+        kind === "image" || kind === "sticker"
+          ? "image"
+          : kind === "file"
+          ? "raw"
+          : "video";
 
       const url = await uploadToCloudinary(f, resource, (p) =>
         setMessages((prev) =>
@@ -374,6 +393,21 @@ export default function Composer({
       voice: false,
       duration: p.duration || 0,
       mime: p.file.type,
+    });
+  };
+
+  // sticker
+  const sendSticker = (file) => {
+    if (!cloudinaryReady()) {
+      return onToast("Stickers need Cloudinary setup");
+    }
+    setStickerOpen(false);
+    queueUpload({
+      kind: "sticker",
+      file,
+      previewUrl: URL.createObjectURL(file),
+      name: "sticker.png",
+      mime: "image/png",
     });
   };
 
@@ -556,9 +590,8 @@ export default function Composer({
       "bg-sky-500",
       () => {
         setMenu(false);
-        onToast("Contact sharing arrives soon 👤");
+        setContactOpen(true);
       },
-      true,
     ],
     [
       "📊",
@@ -566,9 +599,8 @@ export default function Composer({
       "bg-amber-500",
       () => {
         setMenu(false);
-        onToast("Polls arrive soon 📊");
+        setPollOpen(true);
       },
-      true,
     ],
     [
       "✨",
@@ -576,9 +608,8 @@ export default function Composer({
       "bg-emerald-500",
       () => {
         setMenu(false);
-        onToast("Stickers arrive soon ✨");
+        setStickerOpen(true);
       },
-      true,
     ],
   ];
 
@@ -613,7 +644,7 @@ export default function Composer({
 
               {menu && (
                 <div className="absolute bottom-full left-0 mb-2 w-60 rounded-2xl bg-surface text-main border border-line shadow-2xl py-2 text-sm">
-                  {menuItems.map(([icon, label, color, fn, soon]) => (
+                  {menuItems.map(([icon, label, color, fn]) => (
                     <button
                       key={label}
                       onClick={fn}
@@ -625,11 +656,6 @@ export default function Composer({
                         {icon}
                       </span>
                       <span className="flex-1 font-medium">{label}</span>
-                      {soon && (
-                        <span className="text-[10px] rounded-full bg-soft px-2 py-0.5 text-muted">
-                          Soon
-                        </span>
-                      )}
                     </button>
                   ))}
                 </div>
@@ -727,7 +753,37 @@ export default function Composer({
         <CameraModal
           onClose={() => setCamera(false)}
           onToast={onToast}
-          onCapture={(file) => pick(file, "image")}
+          onCapture={(file) =>
+            pick(file, file.type.startsWith("video/") ? "video" : "image")
+          }
+        />
+      )}
+
+      {contactOpen && (
+        <ContactPicker
+          onClose={() => setContactOpen(false)}
+          onPick={(c) => {
+            setContactOpen(false);
+            sendDirect({ kind: "contact", contact: c });
+          }}
+        />
+      )}
+
+      {pollOpen && (
+        <PollCreator
+          onClose={() => setPollOpen(false)}
+          onCreate={(poll) => {
+            setPollOpen(false);
+            sendDirect({ kind: "poll", poll });
+          }}
+        />
+      )}
+
+      {stickerOpen && (
+        <StickerMaker
+          onClose={() => setStickerOpen(false)}
+          onDone={sendSticker}
+          onToast={onToast}
         />
       )}
 

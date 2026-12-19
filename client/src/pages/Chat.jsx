@@ -21,7 +21,10 @@ import LockScreen, {
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import Composer from "../components/Composer";
-import MessageBody, { attLabel } from "../components/MessageBody";
+import { attLabel } from "../components/MessageBody";
+import RichBody from "../components/RichBody";
+import MessageMenu from "../components/MessageMenu";
+import MessageLayer from "../components/MessageLayer";
 import MainEmpty from "../components/MainEmpty";
 import NewContact from "../components/NewContact";
 
@@ -517,6 +520,56 @@ export default function Chat() {
       socket.off("message:deleted", onDeleted);
     };
   }, [socket, user?.id]);
+
+  // ---------- message select mode (kai messages chunna) ----------
+  const [msgSelect, setMsgSelect] = useState(false);
+  const [msgPicked, setMsgPicked] = useState(new Set());
+  const toggleMsgPick = (id) =>
+    setMsgPicked((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+
+  // ---------- poll update + contact card se chat kholna ----------
+  useEffect(() => {
+    if (!socket) return;
+
+    const onUpdated = (msg) =>
+      setMessages((prev) => prev.map((m) => (m._id === msg._id ? msg : m)));
+
+    const onOpenUser = async (e) => {
+      const { id, username } = e.detail || {};
+      if (!id) return;
+      if (id === user.id) return openChat(selfPerson);
+
+      let u = users.find((x) => x._id === id);
+      if (!u) {
+        try {
+          const { data } = await api.get("/api/users", {
+            params: { search: username },
+          });
+          u = data.find((x) => x._id === id);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (u) openChat(u);
+      else showToast("User not found");
+    };
+
+    socket.on("message:updated", onUpdated);
+    window.addEventListener("chat:open-user", onOpenUser);
+    return () => {
+      socket.off("message:updated", onUpdated);
+      window.removeEventListener("chat:open-user", onOpenUser);
+    };
+  }, [socket, users]);
+
+
+
 
   // ---------- auto scroll ----------
   useEffect(() => {
@@ -1684,6 +1737,43 @@ export default function Chat() {
               </div>
             )}
 
+
+
+
+
+            <MessageLayer
+              messages={messages}
+              setMessages={setMessages}
+              user={user}
+              selected={selected}
+              selectMode={msgSelect}
+              setSelectMode={setMsgSelect}
+              picked={msgPicked}
+              setPicked={setMsgPicked}
+              onToast={showToast}
+              onJump={(id) => jumpToMessage(id)}
+              onChanged={() => fetchConvs()}
+            />
+
+
+
+            <MessageLayer
+              messages={messages}
+              setMessages={setMessages}
+              user={user}
+              selected={selected}
+              selectMode={selectMode}
+              setSelectMode={setSelectMode}
+              picked={picked}
+              setPicked={setPicked}
+              onToast={showToast}
+              onJump={(id) => jumpToMessage(id)}
+              onChanged={() => fetchConvs()}
+            />
+
+
+
+
             {/* messages */}
             <div
               style={{ backgroundColor: "var(--bg)", ...wallpaper.style }}
@@ -1727,8 +1817,9 @@ export default function Chat() {
                     <div
                       key={m._id}
                       id={`msg-${m._id}`}
+                      onClick={() => msgSelect && toggleMsgPick(m._id)}
                       className={`rounded-xl transition-colors duration-500 ${
-                        highlightId === m._id || isCurrent
+                      highlightId === m._id || isCurrent || msgPicked.has(m._id)
                           ? "bg-primary/25"
                           : isMatch
                           ? "bg-yellow-400/25"
@@ -1778,7 +1869,7 @@ export default function Chat() {
                             </button>
                           )}
 
-                          {menuFor === m._id && (
+                            {false && (
                             <>
                               <div
                                 className="fixed inset-0 z-10"
@@ -1834,6 +1925,55 @@ export default function Chat() {
                             </>
                           )}
 
+                            {false && (
+                            <MessageMenu
+                              m={m}
+                              mine={mine}
+                              isSelf={isSelf}
+                              canEdit={canEdit}
+                              up={up}
+                              onClose={() => setMenuFor(null)}
+                              onInfo={() => {
+                                setMenuFor(null);
+                                setInfoMsg(m);
+                              }}
+                              onReply={() => startReply(m)}
+                              onCopy={() => copyMessage(m)}
+                              onStar={() => toggleStar(m)}
+                              onEdit={() => startEdit(m)}
+                              onDelete={() => {
+                                setMenuFor(null);
+                                setDeleteTarget(m);
+                              }}
+                            />
+                          )}
+
+
+                          {menuFor === m._id && (
+                            <MessageMenu
+                              m={m}
+                              mine={mine}
+                              isSelf={isSelf}
+                              canEdit={canEdit}
+                              up={up}
+                              onClose={() => setMenuFor(null)}
+                              onInfo={() => {
+                                setMenuFor(null);
+                                setInfoMsg(m);
+                              }}
+                              onReply={() => startReply(m)}
+                              onCopy={() => copyMessage(m)}
+                              onStar={() => toggleStar(m)}
+                              onEdit={() => startEdit(m)}
+                              onDelete={() => {
+                                setMenuFor(null);
+                                setDeleteTarget(m);
+                              }}
+                            />
+                          )}
+
+
+
                           {m.replyTo && !deleted && (
                             <div
                               className={`mb-1 rounded-lg border-l-4 px-2 py-1 text-xs ${
@@ -1866,7 +2006,7 @@ export default function Chat() {
                               🚫 This message was deleted
                             </p>
                           ) : (
-                                <MessageBody m={m} mine={mine} />
+                                <RichBody m={m} mine={mine} />
                           )}
 
                           <p
