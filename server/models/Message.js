@@ -15,6 +15,7 @@ const messageSchema = new mongoose.Schema(
       index: true,
     },
     text: { type: String, default: "", trim: true, maxlength: 2000 },
+    clientId: { type: String, default: "", index: true },
     attachment: { type: mongoose.Schema.Types.Mixed, default: null },
     pollVotes: { type: mongoose.Schema.Types.Mixed, default: {} },
     reactions: { type: mongoose.Schema.Types.Mixed, default: {} },

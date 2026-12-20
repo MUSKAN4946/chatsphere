@@ -20,6 +20,7 @@ import LockScreen, {
 } from "../components/AppLock";
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
+import { outbox } from "../outbox";
 import Composer from "../components/Composer";
 import { attLabel } from "../components/MessageBody";
 import RichBody from "../components/RichBody";
@@ -103,6 +104,7 @@ const resizeToDataUrl = (file, max = 1280, quality = 0.75) =>
   });
 
 function Ticks({ m }) {
+  if (m.pending) return <span className="text-white/70">🕐</span>;
   if (m.seen) {
     return <span className="font-bold tracking-tighter text-sky-300">✓✓</span>;
   }
@@ -571,6 +573,40 @@ export default function Chat() {
 
 
 
+
+  // ---------- offline queue: bheja gaya message asli message se badlo ----------
+  useEffect(() => {
+    const onQueuedSent = (e) => {
+      const { tempId, message } = e.detail || {};
+      if (!tempId || !message) return;
+      setMessages((prev) => {
+        const already = prev.some((m) => m._id === message._id);
+        return already
+          ? prev.filter((m) => m._id !== tempId)
+          : prev.map((m) => (m._id === tempId ? message : m));
+      });
+      fetchConvs();
+    };
+
+    const onQueuedFailed = (e) => {
+      const { tempId } = e.detail || {};
+      setMessages((prev) => prev.filter((m) => m._id !== tempId));
+      showToast("A queued message could not be sent");
+    };
+
+    window.addEventListener("outbox:sent", onQueuedSent);
+    window.addEventListener("outbox:failed", onQueuedFailed);
+    return () => {
+      window.removeEventListener("outbox:sent", onQueuedSent);
+      window.removeEventListener("outbox:failed", onQueuedFailed);
+    };
+  }, []);
+
+
+
+
+
+
   // ---------- auto scroll ----------
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -625,8 +661,8 @@ export default function Chat() {
     if (tab === "new") changeTab("chats");
     try {
       const { data } = await api.get(`/api/messages/${u._id}`);
-      setMessages(data);
-      await api.put(`/api/messages/read/${u._id}`);
+      setMessages([...data, ...outbox.pendingFor(user.id, u._id)]);
+      await api.put(`/api/messages/read/${u._id}`).catch(() => {});
       setConvs((prev) =>
         prev[u._id] ? { ...prev, [u._id]: { ...prev[u._id], unread: 0 } } : prev
       );
@@ -1535,14 +1571,14 @@ export default function Chat() {
                 <>
                   <button
                     onClick={() => showToast("Video calling arrives soon 🎥")}
-                    className="hidden sm:flex rounded-full w-10 h-10 items-center justify-center text-main hover:bg-soft transition"
+                    className="flex rounded-full w-10 h-10 items-center justify-center text-main hover:bg-soft transition"
                     title="Video call"
                   >
                     <Icon name="video" className="w-5 h-5" />
                   </button>
                   <button
                     onClick={() => showToast("Audio calling arrives soon 📞")}
-                    className="hidden sm:flex rounded-full w-10 h-10 items-center justify-center text-main hover:bg-soft transition"
+                    className="flex rounded-full w-10 h-10 items-center justify-center text-main hover:bg-soft transition"
                     title="Audio call"
                   >
                     <Icon name="phone" className="w-5 h-5" />
@@ -1757,19 +1793,6 @@ export default function Chat() {
 
 
 
-            <MessageLayer
-              messages={messages}
-              setMessages={setMessages}
-              user={user}
-              selected={selected}
-              selectMode={selectMode}
-              setSelectMode={setSelectMode}
-              picked={picked}
-              setPicked={setPicked}
-              onToast={showToast}
-              onJump={(id) => jumpToMessage(id)}
-              onChanged={() => fetchConvs()}
-            />
 
 
 
@@ -1833,12 +1856,24 @@ export default function Chat() {
                           </span>
                         </div>
                       )}
-
+                      
                       <div
-                        className={`group flex ${
+                        className={`group relative flex ${
                           mine ? "justify-end" : "justify-start"
-                        }`}
+                        } ${msgSelect ? "pl-9" : ""}`}
                       >
+                        {msgSelect && !m.pending && (
+                          <span
+                            className={`absolute left-1 top-1/2 -translate-y-1/2 z-[5] w-6 h-6 rounded-full border-2 flex items-center justify-center text-xs ${
+                              msgPicked.has(m._id)
+                                ? "bg-primary border-primary text-white"
+                                : "border-muted bg-surface/80 text-transparent"
+                            }`}
+                          >
+                            ✓
+                          </span>
+                        )}
+                       
                         <div
                           style={
                             mine && bubbleColor
@@ -1853,7 +1888,7 @@ export default function Chat() {
                               : "bg-surface text-main border border-line rounded-bl-md"
                           }`}
                         >
-                            {!deleted && !m.pending && (
+                            {!deleted && !m.pending && !msgSelect && (
                             <button
                               onClick={() =>
                                 setMenuFor(menuFor === m._id ? null : m._id)

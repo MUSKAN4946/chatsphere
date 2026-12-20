@@ -34,7 +34,7 @@ function setupSocket(httpServer) {
     // ---- send message (text ya attachment) ----
     socket.on(
       "message:send",
-      async ({ to, text, replyTo: replyId, attachment }, ack) => {
+      async ({ to, text, replyTo: replyId, attachment, clientId }, ack) => {
         try {
           const body = String(text || "").trim();
           const att = sanitizeAttachment(attachment);
@@ -42,6 +42,17 @@ function setupSocket(httpServer) {
           if ((!body && !att) || body.length > 2000 || !to) {
             return ack?.({ error: "Invalid message" });
           }
+
+
+
+          // offline queue: wahi message dobara aaye toh duplicate na bane
+          const cid = String(clientId || "").slice(0, 60);
+          if (cid) {
+            const dup = await Message.findOne({ sender: uid, clientId: cid });
+            if (dup) return ack?.({ message: dup.toClient(uid) });
+          }
+
+
 
           const isSelf = String(to) === uid;
 
@@ -93,6 +104,7 @@ function setupSocket(httpServer) {
             receiver: to,
             text: body,
             attachment: att,
+            clientId: cid,
             replyTo,
             delivered: isSelf ? true : toOnline,
             deliveredAt: isSelf || toOnline ? now : null,

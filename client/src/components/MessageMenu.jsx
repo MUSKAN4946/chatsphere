@@ -86,7 +86,7 @@ export default function MessageMenu({
 
           {more && (
             <EmojiPicker
-              className="absolute top-full right-0 mt-2"
+              float
               onPick={react}
             />
           )}
