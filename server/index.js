@@ -21,6 +21,7 @@ app.use("/api/messages", require("./routes/messages"));
 app.use("/api/presence", require("./routes/presence"));
 app.use("/api/chats", require("./routes/chats"));
 app.use("/api/status", require("./routes/status"));
+app.use("/api/groups", require("./routes/groups"));
 
 const io = setupSocket(server);
 app.set("io", io);

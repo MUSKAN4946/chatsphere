@@ -2,14 +2,23 @@ const express = require("express");
 const mongoose = require("mongoose");
 const ChatSetting = require("../models/ChatSetting");
 const Message = require("../models/Message");
+const Group = require("../models/Group");
 const auth = require("../middleware/auth");
 
 const router = express.Router();
 const valid = (id) => mongoose.isValidObjectId(id);
 const BOOLS = ["muted", "pinned", "archived", "favourite", "listed"];
 
-const clearFor = (me, other) =>
-  Message.updateMany(
+// dost ki chat ya group: meri taraf se saare messages chhupao
+const clearFor = async (me, other) => {
+  const isGroup = await Group.exists({ _id: other });
+  if (isGroup) {
+    return Message.updateMany(
+      { group: other, audience: me },
+      { $addToSet: { deletedFor: me } }
+    );
+  }
+  return Message.updateMany(
     {
       $or: [
         { sender: me, receiver: other },
@@ -18,6 +27,7 @@ const clearFor = (me, other) =>
     },
     { $addToSet: { deletedFor: me } }
   );
+};
 
 // GET /api/chats/settings
 router.get("/settings", auth, async (req, res) => {

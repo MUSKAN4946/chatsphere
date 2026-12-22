@@ -1,19 +1,12 @@
 const mongoose = require("mongoose");
 
+const oid = mongoose.Schema.Types.ObjectId;
+
 const messageSchema = new mongoose.Schema(
   {
-    sender: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
-      index: true,
-    },
-    receiver: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
-      index: true,
-    },
+    sender: { type: oid, ref: "User", required: true, index: true },
+    // 1-to-1 mein user ki id, group mein group ki id
+    receiver: { type: oid, ref: "User", required: true, index: true },
     text: { type: String, default: "", trim: true, maxlength: 2000 },
     clientId: { type: String, default: "", index: true },
     attachment: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -30,8 +23,14 @@ const messageSchema = new mongoose.Schema(
     replyTo: { type: mongoose.Schema.Types.Mixed, default: null },
     edited: { type: Boolean, default: false },
     deletedForEveryone: { type: Boolean, default: false },
-    deletedFor: [{ type: mongoose.Schema.Types.ObjectId }],
-    starredBy: [{ type: mongoose.Schema.Types.ObjectId }],
+    deletedFor: [{ type: oid }],
+    starredBy: [{ type: oid }],
+
+    // ---- group chat ----
+    group: { type: oid, default: null, index: true },
+    audience: { type: [oid], index: true }, // message bhejte waqt group ke members
+    readBy: [{ type: oid }],
+    system: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
@@ -86,6 +85,8 @@ messageSchema.methods.toClient = function (me) {
   delete o.onceOpenedAt;
   delete o.starredBy;
   delete o.deletedFor;
+  delete o.audience;
+  delete o.readBy;
   delete o.__v;
   return JSON.parse(JSON.stringify({ ...o, starred }));
 };

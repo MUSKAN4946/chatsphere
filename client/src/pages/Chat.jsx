@@ -21,6 +21,9 @@ import LockScreen, {
 import Avatar from "../components/Avatar";
 import Icon from "../components/Icon";
 import { outbox } from "../outbox";
+import GroupCreator from "../components/GroupCreator";
+import GroupInfo from "../components/GroupInfo";
+import { nameColor } from "../groupUtils";
 import Composer from "../components/Composer";
 import { attLabel } from "../components/MessageBody";
 import RichBody from "../components/RichBody";
@@ -427,7 +430,7 @@ export default function Chat() {
     const myId = user?.id;
 
     const onNew = (msg) => {
-      const partner = msg.sender;
+      const partner = msg.group || msg.sender;
       const current = selectedRef.current;
       const chatOpen = current && current._id === partner;
       const c = csRef.current[partner];
@@ -601,6 +604,62 @@ export default function Chat() {
       window.removeEventListener("outbox:failed", onQueuedFailed);
     };
   }, []);
+
+
+
+
+  // ---------- group chats ----------
+  const [groups, setGroups] = useState([]);
+  const [groupCreate, setGroupCreate] = useState(false);
+
+  const loadGroups = () =>
+    api
+      .get("/api/groups")
+      .then(({ data }) => {
+        const list = data.map((g) => ({
+          ...g,
+          username: g.name,
+          isGroup: true,
+        }));
+        setGroups(list);
+
+        // khuli hui group ki info (members etc.) taaza rakho
+        const cur = selectedRef.current;
+        if (cur?.isGroup) {
+          const fresh = list.find((g) => g._id === cur._id);
+          if (fresh) {
+            selectedRef.current = fresh;
+            setSelected(fresh);
+          }
+        }
+      })
+      .catch(() => {});
+
+  useEffect(() => {
+    loadGroups();
+  }, []);
+
+  useEffect(() => {
+    if (!socket) return;
+
+    const onGroupUpdated = () => loadGroups();
+    const onGroupRemoved = ({ groupId }) => {
+      setGroups((prev) => prev.filter((g) => g._id !== groupId));
+      if (selectedRef.current?._id === groupId) {
+        closeChat();
+        showToast("You are no longer in this group");
+      }
+      fetchConvs();
+    };
+
+    socket.on("group:updated", onGroupUpdated);
+    socket.on("group:removed", onGroupRemoved);
+    return () => {
+      socket.off("group:updated", onGroupUpdated);
+      socket.off("group:removed", onGroupRemoved);
+    };
+  }, [socket]);
+
 
 
 
@@ -847,6 +906,9 @@ export default function Chat() {
 
   // ---------- chat menu actions ----------
   const blockUser = async () => {
+        if (selected?.isGroup) {
+      return showToast("You cannot block a group. Leave it instead.");
+    }
     if (!window.confirm(`Block ${selected.username}?`)) return;
     try {
       await api.post(`/api/users/block/${selected._id}`);
@@ -1027,7 +1089,14 @@ export default function Chat() {
   const sq = search.replace(/^@/, "").trim().toLowerCase();
   const selfMatches =
     !sq || user.username.toLowerCase().includes(sq) || "you".startsWith(sq);
-  const people = selfMatches ? [selfPerson, ...users] : users;
+    const groupPeople = groups.filter(
+    (g) => !sq || g.username.toLowerCase().includes(sq)
+  );
+  const people = [
+    ...(selfMatches ? [selfPerson] : []),
+    ...groupPeople,
+    ...users,
+  ];
 
   const inChats = (u) => {
     const s = csOf(u._id);
@@ -1103,7 +1172,16 @@ export default function Chat() {
     />
   );
 
-  const selectedStatus = selected ? statusOf(selected._id) : null;
+    const selectedStatus = selected
+    ? selected.isGroup
+      ? {
+          text: (selected.members || [])
+            .map((x) => (x._id === user.id ? "You" : x.username))
+            .join(", "),
+          cls: "text-muted",
+        }
+      : statusOf(selected._id)
+    : null;
   const selectedName = selected
     ? isSelf
       ? `${selected.username} (You)`
@@ -1233,7 +1311,7 @@ export default function Chat() {
                           soon
                           onClick={() => {
                             setListMenu(false);
-                            showToast("Group chat arrives soon 👥");
+                            setGroupCreate(true);
                           }}
                         />
                         <MenuItem
@@ -1836,6 +1914,29 @@ export default function Chat() {
                   const isMatch = matches.includes(m._id);
                   const isCurrent = currentMatch === m._id;
 
+
+
+                                    if (m.system) {
+                    return (
+                      <div
+                        key={m._id}
+                        id={`msg-${m._id}`}
+                        className="flex justify-center my-2"
+                      >
+                        <span className="max-w-[85%] text-center rounded-full bg-surface/90 border border-line px-3 py-1 text-xs text-muted shadow-sm">
+                          {m.text}
+                        </span>
+                      </div>
+                    );
+                  }
+
+
+
+
+
+
+
+
                   return (
                     <div
                       key={m._id}
@@ -1964,7 +2065,7 @@ export default function Chat() {
                             <MessageMenu
                               m={m}
                               mine={mine}
-                              isSelf={isSelf}
+                              isSelf={isSelf || !!selected.isGroup}
                               canEdit={canEdit}
                               up={up}
                               onClose={() => setMenuFor(null)}
@@ -2006,6 +2107,26 @@ export default function Chat() {
                               }}
                             />
                           )}
+
+
+
+
+                                                    {selected.isGroup && !mine && !deleted && (
+                            <p
+                              className="text-xs font-semibold mb-0.5 pr-6"
+                              style={{ color: nameColor(m.sender) }}
+                            >
+                              {selected.members?.find((x) => x._id === m.sender)
+                                ?.username || "Member"}
+                            </p>
+                          )}
+
+
+
+
+
+
+
 
 
 
@@ -2108,6 +2229,7 @@ export default function Chat() {
               editing={!!editing}
               inputRef={inputRef}
               bubbleColor={bubbleColor}
+              isGroup={!!selected.isGroup}
               socket={socket}
               to={selected._id}
               replyId={replyTo?._id}
@@ -2212,7 +2334,7 @@ export default function Chat() {
         </div>
       )}
 
-      {showInfo && selected && !isSelf && (
+        {showInfo && selected && !isSelf && !selected.isGroup && (
         <ContactInfo
           person={selected}
           status={selectedStatus}
@@ -2237,6 +2359,45 @@ export default function Chat() {
           }}
         />
       )}
+
+
+
+
+            {showInfo && selected?.isGroup && (
+        <GroupInfo
+          group={groups.find((g) => g._id === selected._id) || selected}
+          me={user}
+          onClose={() => setShowInfo(false)}
+          onToast={showToast}
+          onChanged={loadGroups}
+          onLeft={() => {
+            setShowInfo(false);
+            closeChat();
+            loadGroups();
+            fetchConvs();
+            showToast("You left the group");
+          }}
+        />
+      )}
+
+      {groupCreate && (
+        <GroupCreator
+          onClose={() => setGroupCreate(false)}
+          onToast={showToast}
+          onCreated={async (g) => {
+            setGroupCreate(false);
+            await loadGroups();
+            fetchConvs();
+            openChat({ ...g, username: g.name, isGroup: true });
+          }}
+        />
+      )}
+
+
+
+
+
+
 
       {showStarred && selected && (
         <StarredMessages

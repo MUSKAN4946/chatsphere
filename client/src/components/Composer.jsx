@@ -77,7 +77,8 @@ function AttachPreview({ item, onCancel, onSend }) {
       ? "Send audio"
       : "Send photo";
 
-  const canOnce = item.kind !== "file" && item.kind !== "audio";
+    const canOnce =
+    item.kind !== "file" && item.kind !== "audio" && !item.isGroup;
 
   return (
     <div className="fixed inset-0 z-[75] flex flex-col bg-black/95 text-white">
@@ -192,6 +193,7 @@ function AttachPreview({ item, onCancel, onSend }) {
 
 /* ---------------- main message box ---------------- */
 export default function Composer({
+  isGroup = false,
   text,
   setText,
   onType,
@@ -366,7 +368,15 @@ export default function Composer({
     const url = kind === "file" ? "" : URL.createObjectURL(file);
     const duration = kind === "audio" ? await audioDuration(url) : 0;
 
-    setPending({ kind, file, url, name: file.name, size: file.size, duration });
+        setPending({
+      kind,
+      file,
+      url,
+      name: file.name,
+      size: file.size,
+      duration,
+      isGroup,
+    });
     setMenu(false);
   };
 
@@ -547,6 +557,7 @@ export default function Composer({
 
         <button
           onClick={toggleRecOnce}
+          style={isGroup ? { display: "none" } : undefined}
           title="View once"
           className={`shrink-0 w-11 h-11 rounded-full border-2 border-dashed text-base font-bold transition ${
             recOnce

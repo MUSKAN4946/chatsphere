@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const User = require("./models/User");
 const Message = require("./models/Message");
+const Group = require("./models/Group");
 const { sanitizeAttachment, attLabel } = require("./utils/attachment");
 
 const online = new Map();
@@ -31,19 +32,30 @@ function setupSocket(httpServer) {
 
     socket.join(uid);
 
-    // ---- send message (text ya attachment) ----
+    // reply ka chhota snapshot
+    const replySnapshot = (orig) => ({
+      id: String(orig._id),
+      text: orig.deletedForEveryone
+        ? "This message was deleted"
+        : String(
+            orig.attachment?.once
+              ? attLabel(orig.attachment)
+              : orig.text || attLabel(orig.attachment)
+          ).slice(0, 120),
+      sender: String(orig.sender),
+    });
+
+    // ---- send message (text ya attachment, dost ya group) ----
     socket.on(
       "message:send",
       async ({ to, text, replyTo: replyId, attachment, clientId }, ack) => {
         try {
           const body = String(text || "").trim();
-          const att = sanitizeAttachment(attachment);
+          let att = sanitizeAttachment(attachment);
 
           if ((!body && !att) || body.length > 2000 || !to) {
             return ack?.({ error: "Invalid message" });
           }
-
-
 
           // offline queue: wahi message dobara aaye toh duplicate na bane
           const cid = String(clientId || "").slice(0, 60);
@@ -52,8 +64,45 @@ function setupSocket(httpServer) {
             if (dup) return ack?.({ message: dup.toClient(uid) });
           }
 
+          // ---------- group ----------
+          if (mongoose.isValidObjectId(to)) {
+            const g = await Group.findById(to).select("members");
+            if (g) {
+              if (!g.members.some((id) => String(id) === uid)) {
+                return ack?.({ error: "You are not a member of this group" });
+              }
+              if (att) att = { ...att, once: false }; // group mein view once band
 
+              let replyTo = null;
+              if (replyId && mongoose.isValidObjectId(replyId)) {
+                const orig = await Message.findById(replyId);
+                if (orig && String(orig.group) === String(g._id)) {
+                  replyTo = replySnapshot(orig);
+                }
+              }
 
+              const msg = await Message.create({
+                sender: uid,
+                receiver: g._id,
+                group: g._id,
+                audience: g.members,
+                readBy: [uid],
+                text: body,
+                attachment: att,
+                replyTo,
+                clientId: cid,
+                delivered: false,
+              });
+
+              g.members.forEach((m) => {
+                const mid = String(m);
+                if (mid !== uid) io.to(mid).emit("message:new", msg.toClient(mid));
+              });
+              return ack?.({ message: msg.toClient(uid) });
+            }
+          }
+
+          // ---------- 1-to-1 ----------
           const isSelf = String(to) === uid;
 
           if (!isSelf) {
@@ -71,7 +120,6 @@ function setupSocket(httpServer) {
             }
           }
 
-          // reply snapshot
           let replyTo = null;
           if (replyId && mongoose.isValidObjectId(replyId)) {
             const orig = await Message.findById(replyId);
@@ -81,19 +129,7 @@ function setupSocket(httpServer) {
                 String(orig.receiver) === String(to)) ||
                 (String(orig.sender) === String(to) &&
                   String(orig.receiver) === uid));
-            if (okPair) {
-              replyTo = {
-                id: String(orig._id),
-                text: orig.deletedForEveryone
-                  ? "This message was deleted"
-                      : String(
-                      orig.attachment?.once
-                        ? attLabel(orig.attachment)
-                        : orig.text || attLabel(orig.attachment)
-                    ).slice(0, 120),
-                sender: String(orig.sender),
-              };
-            }
+            if (okPair) replyTo = replySnapshot(orig);
           }
 
           const now = new Date();
@@ -177,10 +213,11 @@ function setupSocket(httpServer) {
         const senders = await Message.distinct("sender", {
           receiver: uid,
           delivered: false,
+          group: null,
         });
         if (senders.length) {
           await Message.updateMany(
-            { receiver: uid, delivered: false },
+            { receiver: uid, delivered: false, group: null },
             { delivered: true, deliveredAt: new Date() }
           );
           senders.forEach((s) =>

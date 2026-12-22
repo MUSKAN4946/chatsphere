@@ -34,10 +34,23 @@ export default function ChatRow({
 }) {
   const unread = conv?.unread || 0;
   const name = person.isSelf ? `${person.username} (You)` : person.username;
+
+  // group mein "naam: message"
+  let prefix = "";
+  if (conv) {
+    if (conv.last.sender === meId) prefix = "You: ";
+    else if (person.isGroup) {
+      const who = person.members?.find((m) => m._id === conv.last.sender);
+      prefix = who ? `${who.username}: ` : "";
+    }
+  }
+
   const preview = conv
-    ? `${conv.last.sender === meId ? "You: " : ""}${conv.last.text}`
+    ? `${prefix}${conv.last.text}`
     : person.isSelf
     ? "Message yourself"
+    : person.isGroup
+    ? "Group chat"
     : person.bio || "Tap to start chatting";
 
   return (
@@ -59,8 +72,14 @@ export default function ChatRow({
         </span>
       )}
 
-      <WithDot online={online && !person.isSelf}>
-        <Avatar name={person.username} src={person.avatar} />
+      <WithDot online={online && !person.isSelf && !person.isGroup}>
+        {person.isGroup && !person.avatar ? (
+          <span className="w-12 h-12 shrink-0 rounded-full bg-primary/15 text-primary flex items-center justify-center text-xl">
+            👥
+          </span>
+        ) : (
+          <Avatar name={person.username} src={person.avatar} />
+        )}
       </WithDot>
 
       <div className="min-w-0 flex-1">
