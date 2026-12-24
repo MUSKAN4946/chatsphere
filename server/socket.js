@@ -87,6 +87,12 @@ function setupSocket(httpServer) {
                 group: g._id,
                 audience: g.members,
                 readBy: [uid],
+                deliveredTo: Object.fromEntries(
+                  g.members
+                    .map(String)
+                    .filter((id) => id !== uid && online.has(id))
+                    .map((id) => [id, new Date()])
+                ),
                 text: body,
                 attachment: att,
                 replyTo,
@@ -209,6 +215,28 @@ function setupSocket(httpServer) {
           "presence:list",
           visible.map((u) => String(u._id))
         );
+
+
+                // group messages: ab ye banda online hai toh "delivered" mark karo
+        const gFilter = {
+          audience: uid,
+          group: { $ne: null },
+          sender: { $ne: uid },
+          [`deliveredTo.${uid}`]: { $exists: false },
+          [`readAt.${uid}`]: { $exists: false },
+        };
+        const gSenders = await Message.distinct("sender", gFilter);
+        if (gSenders.length) {
+          const gIds = (await Message.distinct("group", gFilter)).map(String);
+          await Message.updateMany(gFilter, {
+            $set: { [`deliveredTo.${uid}`]: new Date() },
+          });
+          gSenders.forEach((s) =>
+            io.to(String(s)).emit("group:receipts", { groupIds: gIds })
+          );
+        }
+
+
 
         const senders = await Message.distinct("sender", {
           receiver: uid,

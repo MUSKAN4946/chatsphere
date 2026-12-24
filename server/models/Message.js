@@ -30,6 +30,8 @@ const messageSchema = new mongoose.Schema(
     group: { type: oid, default: null, index: true },
     audience: { type: [oid], index: true }, // message bhejte waqt group ke members
     readBy: [{ type: oid }],
+    deliveredTo: { type: mongoose.Schema.Types.Mixed, default: {} }, // { userId: time }
+    readAt: { type: mongoose.Schema.Types.Mixed, default: {} }, // { userId: time }
     system: { type: Boolean, default: false },
   },
   { timestamps: true }
@@ -49,6 +51,17 @@ messageSchema.methods.toClient = function (me) {
       duration: o.attachment.duration || 0,
     };
     o.text = "";
+  }
+
+  // group: ✓✓ tab jab baaki sab members ko mila / sabne padha
+  if (o.group && !o.system) {
+    const others = (o.audience || [])
+      .map(String)
+      .filter((u) => u !== String(o.sender));
+    const dt = o.deliveredTo || {};
+    const ra = o.readAt || {};
+    o.delivered = others.length > 0 && others.every((u) => dt[u] || ra[u]);
+    o.seen = others.length > 0 && others.every((u) => ra[u]);
   }
 
   // poll: har option ke votes aur mere votes
@@ -87,6 +100,8 @@ messageSchema.methods.toClient = function (me) {
   delete o.deletedFor;
   delete o.audience;
   delete o.readBy;
+  delete o.deliveredTo;
+  delete o.readAt;
   delete o.__v;
   return JSON.parse(JSON.stringify({ ...o, starred }));
 };

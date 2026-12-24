@@ -164,13 +164,35 @@ router.put("/read/:userId", auth, async (req, res) => {
     // group
     const g = await memberOf(userId, req.userId);
     if (g) {
-      await Message.updateMany(
-        { group: g._id, audience: req.userId, readBy: { $ne: req.userId } },
-        { $addToSet: { readBy: req.userId } }
-      );
+      const meU = await User.findById(req.userId).select("privacy");
+      const receipts = meU?.privacy?.readReceipts !== false;
+
+      const filter = {
+        group: g._id,
+        audience: req.userId,
+        sender: { $ne: req.userId },
+        readBy: { $ne: req.userId },
+      };
+      const senders = await Message.distinct("sender", filter);
+
+      await Message.updateMany(filter, {
+        $addToSet: { readBy: req.userId },
+        ...(receipts
+          ? { $set: { [`readAt.${req.userId}`]: new Date() } }
+          : {}),
+      });
+
+      // bhejne walon ke ✓✓ live badlein
+      if (receipts) {
+        const io = req.app.get("io");
+        senders.forEach((s) =>
+          io?.to(String(s)).emit("group:receipts", {
+            groupIds: [String(g._id)],
+          })
+        );
+      }
       return res.json({ message: "Marked as read" });
     }
-
     const me = await User.findById(req.userId).select("privacy");
     const showReceipts = me?.privacy?.readReceipts !== false;
     const now = new Date();
@@ -315,6 +337,45 @@ router.get("/:id/info", auth, async (req, res) => {
     if (!valid(id)) return res.status(400).json({ message: "Invalid message" });
 
     const m = await Message.findById(id);
+        if (m && m.group) {
+      if (String(m.sender) !== String(req.userId)) {
+        return res.status(404).json({ message: "Message not found" });
+      }
+
+      const g = await Group.findById(m.group).select("members");
+      const current = new Set((g?.members || []).map(String));
+      const others = (m.audience || [])
+        .map(String)
+        .filter((u) => u !== String(m.sender) && current.has(u));
+
+      const users = await User.find({ _id: { $in: others } }).select(
+        "username avatar"
+      );
+      const byId = new Map(users.map((u) => [String(u._id), u]));
+      const ra = m.readAt || {};
+      const dt = m.deliveredTo || {};
+
+      const pick = (ids, times) =>
+        ids
+          .filter((i) => byId.has(i))
+          .map((i) => ({ user: byId.get(i), at: times ? times[i] : null }));
+      const newest = (a, b) => new Date(b.at) - new Date(a.at);
+
+      return res.json({
+        group: true,
+        createdAt: m.createdAt,
+        read: pick(
+          others.filter((u) => ra[u]),
+          ra
+        ).sort(newest),
+        delivered: pick(
+          others.filter((u) => !ra[u] && dt[u]),
+          dt
+        ).sort(newest),
+        pending: pick(others.filter((u) => !ra[u] && !dt[u])),
+      });
+    }
+
     if (!m || m.group || String(m.sender) !== String(req.userId)) {
       return res.status(404).json({ message: "Message not found" });
     }

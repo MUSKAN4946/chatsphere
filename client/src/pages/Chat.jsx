@@ -24,6 +24,7 @@ import { outbox } from "../outbox";
 import GroupCreator from "../components/GroupCreator";
 import GroupInfo from "../components/GroupInfo";
 import { nameColor } from "../groupUtils";
+import InstallApp from "../components/InstallApp";
 import Composer from "../components/Composer";
 import { attLabel } from "../components/MessageBody";
 import RichBody from "../components/RichBody";
@@ -661,7 +662,34 @@ export default function Chat() {
   }, [socket]);
 
 
+  // ---------- group: kisne padha, ✓✓ live ----------
+  useEffect(() => {
+    if (!socket) return;
+    let timer;
 
+    const onReceipts = ({ groupIds }) => {
+      const cur = selectedRef.current;
+      if (!cur?.isGroup) return;
+      if (groupIds && !groupIds.includes(cur._id)) return;
+
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        api
+          .get(`/api/messages/${cur._id}`)
+          .then(({ data }) => {
+            if (selectedRef.current?._id !== cur._id) return;
+            setMessages((prev) => [...data, ...prev.filter((m) => m.pending)]);
+          })
+          .catch(() => {});
+      }, 400);
+    };
+
+    socket.on("group:receipts", onReceipts);
+    return () => {
+      clearTimeout(timer);
+      socket.off("group:receipts", onReceipts);
+    };
+  }, [socket]);
 
 
 
@@ -907,7 +935,7 @@ export default function Chat() {
   // ---------- chat menu actions ----------
   const blockUser = async () => {
         if (selected?.isGroup) {
-      return showToast("You cannot block a group. Leave it instead.");
+      return showToast("Groups cannot be blocked. Open Group info to leave the group or remove members.");
     }
     if (!window.confirm(`Block ${selected.username}?`)) return;
     try {
@@ -2065,7 +2093,7 @@ export default function Chat() {
                             <MessageMenu
                               m={m}
                               mine={mine}
-                              isSelf={isSelf || !!selected.isGroup}
+                              isSelf={isSelf}
                               canEdit={canEdit}
                               up={up}
                               onClose={() => setMenuFor(null)}
@@ -2326,6 +2354,8 @@ export default function Chat() {
           </div>
         </div>
       )}
+
+      {!locked && <InstallApp />}
 
       {/* ---------- Toast ---------- */}
       {toast && (
