@@ -9,7 +9,13 @@ const { sanitizeAttachment, attLabel } = require("./utils/attachment");
 const online = new Map();
 
 function setupSocket(httpServer) {
-  const io = new Server(httpServer, { cors: { origin: "*" } });
+    const io = new Server(httpServer, {
+    cors: {
+      origin: process.env.CLIENT_URL
+        ? process.env.CLIENT_URL.split(",").map((s) => s.trim())
+        : "*",
+    },
+  });
   io.onlineUsers = online;
 
   io.use((socket, next) => {
