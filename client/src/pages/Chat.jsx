@@ -25,6 +25,7 @@ import GroupCreator from "../components/GroupCreator";
 import GroupInfo from "../components/GroupInfo";
 import { nameColor } from "../groupUtils";
 import InstallApp from "../components/InstallApp";
+import { useCall } from "../context/CallContext";
 import Composer from "../components/Composer";
 import { attLabel } from "../components/MessageBody";
 import RichBody from "../components/RichBody";
@@ -232,6 +233,7 @@ export default function Chat() {
   const { user, logout } = useAuth();
   const { socket, online, lastSeen: liveSeen } = useSocket();
   const { settings } = useSettings();
+  const { startCall } = useCall();
 
   const [users, setUsers] = useState([]);
   const [convs, setConvs] = useState({});
@@ -1683,7 +1685,11 @@ export default function Chat() {
                     <Icon name="video" className="w-5 h-5" />
                   </button>
                   <button
-                    onClick={() => showToast("Audio calling arrives soon 📞")}
+                    onClick={() =>
+                      selected.isGroup
+                        ? showToast("Group calls arrive soon 👥")
+                        : startCall(selected)
+                    }
                     className="flex rounded-full w-10 h-10 items-center justify-center text-main hover:bg-soft transition"
                     title="Audio call"
                   >

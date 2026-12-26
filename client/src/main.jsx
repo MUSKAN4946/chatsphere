@@ -8,6 +8,7 @@ import App from "./App.jsx";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { SettingsProvider } from "./context/SettingsContext.jsx";
 import { SocketProvider } from "./context/SocketContext.jsx";
+import { CallProvider } from "./context/CallContext.jsx";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
@@ -15,7 +16,9 @@ createRoot(document.getElementById("root")).render(
       <SettingsProvider>
         <AuthProvider>
           <SocketProvider>
-            <App />
+            <CallProvider>
+              <App />
+            </CallProvider>
           </SocketProvider>
         </AuthProvider>
       </SettingsProvider>

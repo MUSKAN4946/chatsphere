@@ -5,6 +5,7 @@ const User = require("./models/User");
 const Message = require("./models/Message");
 const Group = require("./models/Group");
 const { sanitizeAttachment, attLabel } = require("./utils/attachment");
+const { setupCalls } = require("./callSignaling");
 
 const online = new Map();
 
@@ -17,6 +18,8 @@ function setupSocket(httpServer) {
     },
   });
   io.onlineUsers = online;
+
+  const callHub = setupCalls(io, online);
 
   io.use((socket, next) => {
     try {
@@ -37,6 +40,8 @@ function setupSocket(httpServer) {
     online.get(uid).add(socket.id);
 
     socket.join(uid);
+
+    callHub.register(socket);
 
     // reply ka chhota snapshot
     const replySnapshot = (orig) => ({
@@ -184,6 +189,7 @@ function setupSocket(httpServer) {
       if (set.size > 0) return;
 
       online.delete(uid);
+      callHub.onGone(uid);
       try {
         const now = new Date();
         const me = await User.findByIdAndUpdate(
