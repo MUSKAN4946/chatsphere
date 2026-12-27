@@ -9,6 +9,13 @@ const CallContext = createContext({ call: null, startCall: () => {} });
 const STUN = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
 ];
+const REACTS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+const AUDIO = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
 
 // samne wale ki awaaz yahan chalti hai
 function RemoteAudio({ stream }) {
@@ -27,12 +34,17 @@ export function CallProvider({ children }) {
   const [call, setCall] = useState(null);
   const [muted, setMuted] = useState(false);
   const [remoteStream, setRemoteStream] = useState(null);
+  const [localVideo, setLocalVideo] = useState(null);
   const [toast, setToast] = useState("");
 
   const socketRef = useRef(null);
   const callRef = useRef(null);
   const pcRef = useRef(null);
-  const localRef = useRef(null);
+  const localRef = useRef(null); // sirf awaaz (mic)
+  const camRef = useRef(null); // camera ka track
+  const screenRef = useRef(null); // screen share ka track
+  const senderRef = useRef(null); // video bhejne wala hissa
+  const facingRef = useRef("user");
   const queueRef = useRef([]);
   const iceRef = useRef(null);
   const failTimer = useRef(null);
@@ -59,6 +71,10 @@ export function CallProvider({ children }) {
     setCall(next);
   };
 
+  // apni screen par dikhne wala video (camera ya screen share)
+  const showLocal = (track) =>
+    setLocalVideo(track ? new MediaStream([track]) : null);
+
   const cleanup = () => {
     tones.stop();
     clearTimeout(failTimer.current);
@@ -67,10 +83,20 @@ export function CallProvider({ children }) {
       pcRef.current.close();
       pcRef.current = null;
     }
+    [camRef, screenRef].forEach((r) => {
+      if (r.current) {
+        r.current.onended = null;
+        r.current.stop();
+        r.current = null;
+      }
+    });
     localRef.current?.getTracks().forEach((t) => t.stop());
     localRef.current = null;
+    senderRef.current = null;
     queueRef.current = [];
+    facingRef.current = "user";
     setRemoteStream(null);
+    setLocalVideo(null);
     setMuted(false);
   };
 
@@ -80,7 +106,7 @@ export function CallProvider({ children }) {
     if (!c || c.phase === "ended") return;
     cleanup();
     tones.end();
-    update({ phase: "ended", message });
+    update({ phase: "ended", message, minimized: false });
     clearTimeout(clearTimer.current);
     clearTimer.current = setTimeout(() => {
       callRef.current = null;
@@ -108,22 +134,69 @@ export function CallProvider({ children }) {
     }
   };
 
-  const getMedia = () =>
-    navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+  const videoConstraints = () => ({
+    facingMode: facingRef.current,
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+    frameRate: { ideal: 24 },
+  });
+
+  // mic zaroori hai. Camera na mile toh sirf awaaz se chalega
+  const getMedia = async (withVideo) => {
+    const gum = (c) => navigator.mediaDevices.getUserMedia(c);
+    let stream;
+
+    if (withVideo) {
+      try {
+        stream = await gum({ audio: AUDIO, video: videoConstraints() });
+      } catch {
+        notify("Camera is not available. Continuing with audio only.");
+        stream = await gum({ audio: AUDIO, video: false });
+      }
+    } else {
+      stream = await gum({ audio: AUDIO, video: false });
+    }
+
+    localRef.current = new MediaStream(stream.getAudioTracks());
+    camRef.current = stream.getVideoTracks()[0] || null;
+    showLocal(camRef.current);
+  };
+
+  // samne wale ko batao: meri camera / screen on hai ya off
+  const sendState = () => {
+    const c = callRef.current;
+    if (!c?.id) return;
+    sock()?.emit("call:signal", {
+      callId: c.id,
+      data: {
+        type: "state",
+        cam: !!camRef.current,
+        screen: !!screenRef.current,
       },
-      video: false,
     });
+  };
 
   const createPC = async (callId) => {
     const iceServers = await getIce();
     const pc = new RTCPeerConnection({ iceServers });
     pcRef.current = pc;
 
-    localRef.current?.getTracks().forEach((t) => pc.addTrack(t, localRef.current));
+    // awaaz
+    localRef.current
+      ?.getAudioTracks()
+      .forEach((t) => pc.addTrack(t, localRef.current));
+
+    // video ki ek jagah pehle se tay (taaki camera/screen beech mein badal sake)
+    const vt = pc.addTransceiver("video", { direction: "sendrecv" });
+    senderRef.current = vt.sender;
+    const first = screenRef.current || camRef.current;
+    if (first) vt.sender.replaceTrack(first).catch(() => {});
+
+    const ms = new MediaStream();
+    setRemoteStream(ms);
+    pc.ontrack = (e) => {
+      if (!ms.getTracks().some((t) => t.id === e.track.id)) ms.addTrack(e.track);
+    };
 
     pc.onicecandidate = (e) => {
       if (e.candidate) {
@@ -132,10 +205,6 @@ export function CallProvider({ children }) {
           data: { type: "candidate", candidate: e.candidate },
         });
       }
-    };
-
-    pc.ontrack = (e) => {
-      setRemoteStream(e.streams[0] || new MediaStream([e.track]));
     };
 
     pc.onconnectionstatechange = () => {
@@ -148,13 +217,11 @@ export function CallProvider({ children }) {
           startedAt: callRef.current?.startedAt || Date.now(),
           reconnecting: false,
         });
+        sendState();
       } else if (s === "disconnected") {
         update({ reconnecting: true });
         clearTimeout(failTimer.current);
-        failTimer.current = setTimeout(
-          () => hangup("Connection lost"),
-          12000
-        );
+        failTimer.current = setTimeout(() => hangup("Connection lost"), 12000);
       } else if (s === "failed") {
         hangup("Connection failed. Check your internet.");
       }
@@ -177,8 +244,25 @@ export function CallProvider({ children }) {
     }
   };
 
+  // emoji reaction upar udta hai
+  const addReaction = (emoji, mine) => {
+    if (!callRef.current) return;
+    const id = `${Date.now()}-${Math.random()}`;
+    update({
+      reactions: [
+        ...(callRef.current.reactions || []),
+        { id, emoji, mine, x: 12 + Math.random() * 70 },
+      ],
+    });
+    setTimeout(() => {
+      update({
+        reactions: (callRef.current?.reactions || []).filter((r) => r.id !== id),
+      });
+    }, 3000);
+  };
+
   /* ---------- call lagana ---------- */
-  const startCall = async (person) => {
+  const startCall = async (person, video = false) => {
     const s = sock();
     if (!s || !s.connected || !navigator.onLine) {
       return notify("No internet connection");
@@ -201,20 +285,28 @@ export function CallProvider({ children }) {
         username: person.username,
         avatar: person.avatar,
       },
-      video: false,
+      video: !!video,
       dir: "out",
       phase: "calling",
+      cam: false,
+      screen: false,
+      remoteCam: false,
+      remoteScreen: false,
+      facing: "user",
+      minimized: false,
+      reactions: [],
     });
 
     try {
-      localRef.current = await getMedia();
+      await getMedia(!!video);
+      update({ cam: !!camRef.current });
     } catch {
       callRef.current = null;
       setCall(null);
       return notify("Microphone permission is needed for calls");
     }
 
-    s.emit("call:invite", { to: person._id, video: false }, (res) => {
+    s.emit("call:invite", { to: person._id, video: !!video }, (res) => {
       // ack aane se pehle hi cut kar diya
       if (!callRef.current || callRef.current.phase === "ended") {
         if (res?.callId) s.emit("call:end", { callId: res.callId });
@@ -238,7 +330,7 @@ export function CallProvider({ children }) {
     });
   };
 
-  /* ---------- call uthana / cut karna ---------- */
+  /* ---------- call uthana ---------- */
   const acceptCall = async () => {
     const c = callRef.current;
     if (!c || c.dir !== "in" || c.phase !== "ringing") return;
@@ -247,7 +339,8 @@ export function CallProvider({ children }) {
     update({ phase: "connecting" });
 
     try {
-      localRef.current = await getMedia();
+      await getMedia(c.video);
+      update({ cam: !!camRef.current });
     } catch {
       sock()?.emit("call:end", { callId: c.id });
       finish("Microphone permission is needed");
@@ -262,11 +355,127 @@ export function CallProvider({ children }) {
 
   const rejectCall = () => hangup("Call declined");
 
+  /* ---------- call ke andar ke buttons ---------- */
   const toggleMute = () => {
     const next = !muted;
     localRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next));
     setMuted(next);
   };
+
+  const toggleCamera = async () => {
+    const c = callRef.current;
+    if (!c || c.phase !== "active") return;
+
+    // band karo
+    if (camRef.current) {
+      camRef.current.stop();
+      camRef.current = null;
+      if (!screenRef.current) {
+        await senderRef.current?.replaceTrack(null).catch(() => {});
+        showLocal(null);
+      }
+      update({ cam: false });
+      sendState();
+      return;
+    }
+
+    // chalu karo
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints(),
+        audio: false,
+      });
+      const t = s.getVideoTracks()[0];
+      camRef.current = t;
+      if (!screenRef.current) {
+        await senderRef.current?.replaceTrack(t);
+        showLocal(t);
+      }
+      update({ cam: true });
+      sendState();
+    } catch {
+      notify("Camera permission is needed");
+    }
+  };
+
+  const switchCamera = async () => {
+    if (!camRef.current || screenRef.current) return;
+    facingRef.current = facingRef.current === "user" ? "environment" : "user";
+    try {
+      camRef.current.stop();
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints(),
+        audio: false,
+      });
+      const t = s.getVideoTracks()[0];
+      camRef.current = t;
+      await senderRef.current?.replaceTrack(t);
+      showLocal(t);
+      update({ facing: facingRef.current });
+    } catch {
+      notify("Could not switch the camera");
+    }
+  };
+
+  const stopScreen = async () => {
+    if (!screenRef.current) return;
+    screenRef.current.onended = null;
+    screenRef.current.stop();
+    screenRef.current = null;
+    const back = camRef.current || null;
+    await senderRef.current?.replaceTrack(back).catch(() => {});
+    showLocal(back);
+    update({ screen: false });
+    sendState();
+  };
+
+  const toggleScreen = async () => {
+    const c = callRef.current;
+    if (!c || c.phase !== "active") return;
+    if (screenRef.current) return stopScreen();
+
+    try {
+      const ds = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 15 } },
+        audio: false,
+      });
+      const t = ds.getVideoTracks()[0];
+      t.contentHint = "detail";
+      t.onended = () => stopScreen(); // browser ke "Stop sharing" se bhi band
+      screenRef.current = t;
+      await senderRef.current?.replaceTrack(t);
+      showLocal(t);
+      update({ screen: true });
+      sendState();
+    } catch {
+      /* user ne cancel kar diya */
+    }
+  };
+
+  const sendReaction = (emoji) => {
+    const c = callRef.current;
+    if (!c?.id || c.phase !== "active") return;
+    sock()?.emit("call:signal", {
+      callId: c.id,
+      data: { type: "react", emoji },
+    });
+    addReaction(emoji, true);
+  };
+
+  const minimize = (on) => update({ minimized: on });
+
+  const goChat = () => {
+    const c = callRef.current;
+    if (!c) return;
+    update({ minimized: true });
+    window.dispatchEvent(
+      new CustomEvent("chat:open-user", {
+        detail: { id: c.peer._id, username: c.peer.username },
+      })
+    );
+  };
+
+  const addPerson = () => notify("Group calls arrive soon 👥");
 
   /* ---------- server se aane wale events ---------- */
   useEffect(() => {
@@ -281,6 +490,13 @@ export function CallProvider({ children }) {
         video: !!video,
         dir: "in",
         phase: "ringing",
+        cam: false,
+        screen: false,
+        remoteCam: false,
+        remoteScreen: false,
+        facing: "user",
+        minimized: false,
+        reactions: [],
       });
       tones.ringtone();
     };
@@ -307,8 +523,17 @@ export function CallProvider({ children }) {
     const onSignal = async ({ callId, data }) => {
       const c = callRef.current;
       if (!c || c.id !== callId || !data) return;
-      const pc = pcRef.current;
 
+      if (data.type === "state") {
+        update({ remoteCam: !!data.cam, remoteScreen: !!data.screen });
+        return;
+      }
+      if (data.type === "react") {
+        if (REACTS.includes(data.emoji)) addReaction(data.emoji, false);
+        return;
+      }
+
+      const pc = pcRef.current;
       if (!pc) {
         if (data.type === "candidate") queueRef.current.push(data.candidate);
         return;
@@ -392,6 +617,10 @@ export function CallProvider({ children }) {
     []
   );
 
+  const canShare =
+    typeof navigator !== "undefined" &&
+    !!navigator.mediaDevices?.getDisplayMedia;
+
   return (
     <CallContext.Provider value={{ call, startCall }}>
       {children}
@@ -401,10 +630,22 @@ export function CallProvider({ children }) {
         <CallScreen
           call={call}
           muted={muted}
-          onAccept={acceptCall}
-          onReject={rejectCall}
-          onHangup={() => hangup("Call ended")}
-          onMute={toggleMute}
+          localVideo={localVideo}
+          remoteStream={remoteStream}
+          canShare={canShare}
+          actions={{
+            accept: acceptCall,
+            reject: rejectCall,
+            hangup: () => hangup("Call ended"),
+            mute: toggleMute,
+            camera: toggleCamera,
+            flip: switchCamera,
+            share: toggleScreen,
+            react: sendReaction,
+            chat: goChat,
+            minimize,
+            addPerson,
+          }}
         />
       )}
 

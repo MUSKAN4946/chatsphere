@@ -30,6 +30,7 @@ const cacheable = (c) => {
     /^\/api\/messages\/[0-9a-f]{24}$/i.test(url) ||
     url === "/api/chats/settings" ||
     url === "/api/groups" ||
+    url === "/api/calls" ||
     url === "/api/presence/lastseen" ||
     url === "/api/auth/me"
   );

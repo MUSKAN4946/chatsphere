@@ -23,6 +23,7 @@ const callSchema = new mongoose.Schema(
     answeredAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },
     duration: { type: Number, default: 0 }, // seconds
+    hiddenFor: [{ type: oid }], // jisne "clear call log" kiya
   },
   { timestamps: true }
 );

@@ -1678,7 +1678,11 @@ export default function Chat() {
               {!isSelf && (
                 <>
                   <button
-                    onClick={() => showToast("Video calling arrives soon 🎥")}
+                  onClick={() =>
+                      selected.isGroup
+                        ? showToast("Group calls arrive soon 👥")
+                        : startCall(selected, true)
+                    }
                     className="flex rounded-full w-10 h-10 items-center justify-center text-main hover:bg-soft transition"
                     title="Video call"
                   >
