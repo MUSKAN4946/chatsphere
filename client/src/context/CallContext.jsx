@@ -6,6 +6,8 @@ import CallScreen from "../components/CallScreen";
 
 const CallContext = createContext({ call: null, startCall: () => {} });
 
+const BUILD = typeof __BUILD__ !== "undefined" ? __BUILD__ : "dev";
+
 const STUN = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
 ];
@@ -36,6 +38,7 @@ export function CallProvider({ children }) {
   const [remoteStream, setRemoteStream] = useState(null);
   const [localVideo, setLocalVideo] = useState(null);
   const [toast, setToast] = useState("");
+  const [dbg, setDbg] = useState("");
 
   const socketRef = useRef(null);
   const callRef = useRef(null);
@@ -176,7 +179,7 @@ export function CallProvider({ children }) {
     });
   };
 
-  const createPC = async (callId) => {
+  const createPC = async (callId, isCaller = false) => {
     const iceServers = await getIce();
     const pc = new RTCPeerConnection({ iceServers });
     pcRef.current = pc;
@@ -186,16 +189,27 @@ export function CallProvider({ children }) {
       ?.getAudioTracks()
       .forEach((t) => pc.addTrack(t, localRef.current));
 
-    // video ki ek jagah pehle se tay (taaki camera/screen beech mein badal sake)
-    const vt = pc.addTransceiver("video", { direction: "sendrecv" });
-    senderRef.current = vt.sender;
-    const first = screenRef.current || camRef.current;
-    if (first) vt.sender.replaceTrack(first).catch(() => {});
+    // call lagane wala: video ki jagah khud banata hai.
+    // call uthane wala: offer aane ke baad uske video hisse se apna camera jodta hai
+    if (isCaller) {
+      const vt = pc.addTransceiver("video", { direction: "sendrecv" });
+      senderRef.current = vt.sender;
+      const first = screenRef.current || camRef.current;
+      if (first) vt.sender.replaceTrack(first).catch(() => {});
+    }
 
     const ms = new MediaStream();
     setRemoteStream(ms);
     pc.ontrack = (e) => {
       if (!ms.getTracks().some((t) => t.id === e.track.id)) ms.addTrack(e.track);
+
+      // video ke frame aane lage toh dikhao (state sandesh na bhi pahunche tab bhi)
+      if (e.track.kind === "video") {
+        e.track.onunmute = () => {
+          const c = callRef.current;
+          if (c && !c.remoteCam && !c.remoteScreen) update({ remoteCam: true });
+        };
+      }
     };
 
     pc.onicecandidate = (e) => {
@@ -347,7 +361,7 @@ export function CallProvider({ children }) {
       return;
     }
 
-    await createPC(c.id);
+    await createPC(c.id, false);
     sock()?.emit("call:accept", { callId: c.id }, (res) => {
       if (res?.error) finish(res.error);
     });
@@ -508,7 +522,7 @@ export function CallProvider({ children }) {
       tones.stop();
       update({ phase: "connecting" });
       try {
-        const pc = await createPC(callId);
+        const pc = await createPC(callId, true);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         socket.emit("call:signal", {
@@ -543,6 +557,19 @@ export function CallProvider({ children }) {
         if (data.type === "offer") {
           await pc.setRemoteDescription(data.sdp);
           await flushQueue();
+
+          // call uthane wala: offer se bani video jagah (mid wali) se apna camera jodo,
+          // warna hamari video samne wale tak nahi jati
+          const vt = pc
+            .getTransceivers()
+            .find((t) => t.mid !== null && t.receiver?.track?.kind === "video");
+          if (vt) {
+            vt.direction = "sendrecv";
+            senderRef.current = vt.sender;
+            const first = screenRef.current || camRef.current;
+            if (first) await vt.sender.replaceTrack(first).catch(() => {});
+          }
+
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           socket.emit("call:signal", {
@@ -607,6 +634,38 @@ export function CallProvider({ children }) {
     };
   }, [socket]);
 
+  // video kitni gayi / aayi (jaanch ke liye, neeche kone mein dikhta hai)
+  const phase = call?.phase;
+  useEffect(() => {
+    if (phase !== "active") {
+      setDbg("");
+      return;
+    }
+    const t = setInterval(async () => {
+      const pc = pcRef.current;
+      if (!pc) return;
+      try {
+        const stats = await pc.getStats();
+        let sent = 0;
+        let got = 0;
+        stats.forEach((r) => {
+          if (r.type === "outbound-rtp" && r.kind === "video") {
+            sent += r.bytesSent || 0;
+          }
+          if (r.type === "inbound-rtp" && r.kind === "video") {
+            got += r.bytesReceived || 0;
+          }
+        });
+        setDbg(
+          `video ▲${Math.round(sent / 1024)}KB ▼${Math.round(got / 1024)}KB`
+        );
+      } catch {
+        /* ignore */
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [phase]);
+
   // page band / logout par sab saaf
   useEffect(
     () => () => {
@@ -647,6 +706,13 @@ export function CallProvider({ children }) {
             addPerson,
           }}
         />
+      )}
+
+      {call && call.phase !== "ended" && (
+        <span className="fixed bottom-0.5 left-2 z-[125] text-[10px] text-white/45 pointer-events-none">
+          v{BUILD}
+          {dbg ? ` · ${dbg}` : ""}
+        </span>
       )}
 
       {toast && (

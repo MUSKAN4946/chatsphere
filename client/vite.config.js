@@ -4,6 +4,12 @@ import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
+  // har build par naya version (call screen ke kone mein dikhta hai)
+  define: {
+    __BUILD__: JSON.stringify(
+      new Date().toISOString().slice(5, 16).replace("T", " ")
+    ),
+  },
   plugins: [
     react(),
     tailwindcss(),
